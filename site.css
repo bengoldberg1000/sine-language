@@ -20,7 +20,7 @@ nav a[aria-current] { color: #fff; border-bottom: 2px solid #818cf8; }
 h1 { font-size: clamp(36px, 6.4vw, 58px); line-height: 1.06; letter-spacing: -0.025em; margin: 0 0 16px; }
 .hero.small h1, .hero.small .h1 { font-size: clamp(32px, 5vw, 44px); line-height: 1.06; letter-spacing: -0.025em; font-weight: 700; margin: 0; }
 .lede { font-size: 21px; color: #c3c9e6; margin: 0; max-width: 33em; }
-.beta { font-size: 15px; color: #c3c9e6; margin: 16px 0 0; }
+.banner { margin: 0; padding: 7px 16px; background: #4f46e5; color: #fff; font-size: 14px; font-weight: 550; text-align: center; letter-spacing: .01em; }
 .sine { position: absolute; left: 0; bottom: 6px; width: 100%; height: 150px; display: block; }
 
 main { padding-bottom: 20px; }
