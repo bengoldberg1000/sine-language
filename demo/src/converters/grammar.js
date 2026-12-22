@@ -1,4 +1,4 @@
-// Math for All: spoken-math grammar, v1.23 (18 Dec 2026)
+// Math for All: spoken-math grammar, v1.26 (22 Dec 2026)
 // Turns a spoken-math transcript ("one over x plus two", "integral from zero
 // to x of t squared dt") into LaTeX. Deterministic, no network, no eval, no
 // DOM, so it runs inside a Chrome extension under the default CSP.
@@ -10,6 +10,9 @@
 //
 // The rules are numbered R1..R26 (R21 statistics and probability, R22 linear algebra, R26 every area: docs/all-math-map.md). Each one is described in docs/RULES.md, and
 // each can be switched off with options.disable = ['R3', ...] for ablation.
+import { chemRewrite, chemLetters } from './chemistry.js';
+
+import { physRewrite } from './physics.js'; // physics quantities (word subscripts, emf, d Phi_B/dt): R27
 
 /* ----------------------------------------------------------------------- */
 /* Lexicon                                                                  */
@@ -40,7 +43,7 @@ const ORDINALS = { second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 
   nth: 'n', kth: 'k', mth: 'm', ith: 'i', jth: 'j', pth: 'p', rth: 'r', tth: 't' };
 const FRACTION_DEN = { half: 2, halves: 2, third: 3, thirds: 3, fourth: 4, fourths: 4, quarter: 4, quarters: 4, fifth: 5,
   fifths: 5, sixth: 6, sixths: 6, seventh: 7, sevenths: 7, eighth: 8, eighths: 8, ninth: 9, ninths: 9, tenth: 10, tenths: 10,
-  elevenths: 11, twelfths: 12, fifteenths: 15, sixteenth: 16, sixteenths: 16, twentieth: 20, twentieths: 20, hundredth: 100, hundredths: 100,
+  elevenths: 11, twelfth: 12, twelfths: 12, fifteenths: 15, sixteenth: 16, sixteenths: 16, twentieth: 20, twentieths: 20, hundredth: 100, hundredths: 100,
   thousandth: 1000, thousandths: 1000 };
 
 // Common English words that must never be split into single-letter variables.
@@ -338,9 +341,12 @@ function cleanText(raw) {
   // commas, the word "comma", or nothing between them): they stay inside the parentheses
   s = s.replace(/\b((?:capital )?[fgh](?: sub [a-z])?) of (x|u|r) of ([a-z]|theta)(?: ,| comma)? (y|v|s) of \3(?:(?: ,| comma)? (z|w) of \3)?(?! ?of\b)/gi,
     (m, f, a, t, b, c) => `${f} of open paren ${a} of ${t} , ${b} of ${t}${c ? ` , ${c} of ${t}` : ''} close paren`);
+  if (wordingOn) s = wordingText(s);
   s = areaText(s);
   return frameOperator(frameIntegral(splitBounds(s)));
 }
+let wordingOn = true; // R28 (set per call in convert)
+
 
 // v1.23 (R26): wordings of every area that become the standard spoken form before the lexer.
 const GREEK_RE = GREEK.join('|');
@@ -363,6 +369,187 @@ function areaText(s) {
   // "the integers mod n" is Z/nZ
   s = s.replace(/\bthe integers (?:mod|modulo) ([A-Za-z0-9]+)(?: Z\b)?/gi, 'Z mod $1 Z');
   return s;
+}
+
+// v1.24 (R28): everyday formulas said another way become the standard spoken form before the lexer.
+// From the any-wording test (tools/stress/wordings.json, dev wordings only). Every rewrite needs
+// math on the side(s) it touches, so ordinary talk is left alone.
+const mathRun = (t) => { if (!t || !/[a-z0-9]/i.test(t)) return false; const sv = wordingOn; wordingOn = false; try { return !lex(t, {}).some((x) => x.t === 'WORD' || x.t === 'FILLER'); } finally { wordingOn = sv; } };
+// the longest run of math words that ends just before word i (at most max words); returns its start
+function mathRunBefore(w, i, max = 10) {
+  let best = i;
+  for (let j = i - 1; j >= Math.max(0, i - max); j--) { if (/^(is|equals|gives|give|get|gets|have|has|write|us|that|,|\.)$/i.test(w[j])) break; if (mathRun(w.slice(j, i).join(' '))) best = j; }
+  while (best < i && /^(plus|minus|times|over|of|and|to|the|a)$/i.test(w[best])) best++;
+  return best;
+}
+function postfixGroups(s) {
+  const w = s.split(' ');
+  const AFTER = /^(squared|cubed|factorial|inverse|transpose|to|raised|times|equals|is|over|plus|minus|all|,|\.)$/i;
+  for (let i = 1; i < w.length; i++) {
+    let len = 0;
+    if (/^in$/i.test(w[i]) && /^(parentheses|parenthesis|parens|brackets)$/i.test(w[i + 1] || '')) len = 2;
+    else if (/^all$/i.test(w[i]) && /^(squared|cubed)$/i.test(w[i + 1] || '') && (w.slice(0, i).join(' ').includes('close paren') || /\ball (squared|cubed)\b/i.test(w.slice(i + 2).join(' ')))) len = 1; // "x 2 minus x 1 all squared plus y 2 minus y 1 all squared"
+    else if (/^quantity$/i.test(w[i]) && /^([a-z]|\d[\d.]*|[a-z]\d|\d+[a-z])$/i.test(w[i - 1]) && !/^a$/i.test(w[i - 1]) && (i + 1 >= w.length || AFTER.test(w[i + 1]))) len = 1;
+    if (!len) continue;
+    let start = -1, ops = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const x = w[j].toLowerCase();
+      if (x === 'paren' && /^close$/i.test(w[j - 1] || '')) { // an earlier group: this one starts after its power and one operator
+        let k = j + 1; while (k < i && /^(squared|cubed)$/i.test(w[k])) k++;
+        if (k < i && /^(plus|minus|times)$/i.test(w[k])) k++;
+        start = k; break;
+      }
+      if (/^(times|equals|is|of|by|,)$/.test(x) || (x === 'to' && /^equal$/i.test(w[j - 1] || ''))) { start = j + 1; break; }
+      if ((x === 'plus' || x === 'minus') && j > 0 && !/^(the|to|of|plus|minus|times|over|equals|is|paren|quantity)$/i.test(w[j - 1]) && ++ops === 2) { start = j + 1; break; }
+    }
+    if (start < 0) start = mathRunBefore(w, i);
+    const body = w.slice(start, i);
+    if (len === 1 && /^quantity$/i.test(w[i]) && body.some((x) => /^over$/i.test(x))) continue; // "... over 2 quantity squared": the whole expression (older rule)
+    if (body.length < 3 || !body.some((x) => /^(plus|minus)$/i.test(x)) || !mathRun(body.join(' '))) continue;
+    w.splice(start, i - start + len, 'open', 'paren', ...body, 'close', 'paren');
+    i = start + body.length + 3;
+  }
+  return w.join(' ');
+}
+const LETTER_NAMES = { eff: 'f', dee: 'd', zee: 'z', vee: 'v', ess: 's', aitch: 'h', jay: 'j', em: 'm', en: 'n', el: 'l', tee: 't', bee: 'b', cee: 'c', gee: 'g', eh: 'a', ay: 'a' };
+const LETTER_NAME_RE = new RegExp(`\\b(?:${Object.keys(LETTER_NAMES).join('|')})\\b`, 'i');
+// words people put in the middle of a formula while they think; between a math word and an operator
+// word they are not part of what the board shows
+const MID_FILL = "um|uh|uhm|er|erm|ah|hmm|mm|so|okay so|ok so|okay|ok|like|well|you know|i guess|i think|basically|right so|right|let's see|let us see|let me see|kind of|sort of|now|and so|and then";
+const MID_FILL_RE = new RegExp(`(?<=(?:^| )(?:[a-z]|\\d[\\d.]*|\\d+[a-z]+|[a-z]\\d|squared|cubed|factorial|prime|pi|infinity|paren|bar|hat|${GREEK_RE}) |(?:^| )all (?=(?:(?:${MID_FILL}) )+over ))(?:(?:${MID_FILL}) )+(?=(?:plus|minus|times|over|equals|divided by|multiplied by|is (?:equal|less|greater|smaller|bigger|at most|at least|strictly|approximately|not equal)|is (?:negative |minus )?(?:\\d|[a-z]\\b|one\\b|zero\\b|two\\b))(?: |$))(?!over (?:here|there|the|to|and|in|on|a|this|that)\\b)`, 'gi');
+const LEAD_FILL_RE = new RegExp(`^(?:(?:${MID_FILL}|and|but|then) )+`, 'i');
+function wordingText(s0) {
+  const N = '(\\d+|[a-z]|ten|two)';
+  // a restart: the same two to four words again after "uh" ("the determinant of uh the determinant of a"); only the second start is kept
+  let s = /\b(uh|um|uhm|er|erm|ah|hmm)\b/i.test(s0) ? s0.replace(/(?<=^| )((?:[\w.']+ ){2,4})(?:(?:uh|um|uhm|er|erm|ah|hmm) )+\1/gi, '$1') : s0;
+  if (/\bthe (\w+) the \1\b/i.test(s)) s = s.replace(/\bthe (limit|sum|integral|quantity|derivative|determinant|absolute|square|probability|natural|log|logarithm) the \1\b/gi, 'the $1');
+  s = s.replace(MID_FILL_RE, '');
+  // letter names a recognizer spells out ("eff of x", "dee y", "plus zee"), "off" for "of" after a function,
+  // "won" for "one", "equal" for "equals": only with math on the side that matters. (Spellings held out by
+  // tools/stress/misheard.json for testing are left out on purpose.)
+  if (LETTER_NAME_RE.test(s)) {
+    const w = s.split(' ');
+    const B = /^(of|plus|minus|times|over|equals|sub|than|as|partial|quantity|paren|parenthesis|half|from|by|choose|given|dot|cross|mod|negative|d|\d[\d.]*|pi|root|[b-hj-z])$/i;
+    const A = /^(squared|cubed|plus|minus|times|over|equals|equal|prime|sub|inverse|transpose|factorial|bar|hat|naught|dot|cross|given|approaches|goes|tends|[b-hj-z])$/i;
+    for (let i = 0; i < w.length; i++) {
+      const L = LETTER_NAMES[w[i].toLowerCase()]; if (!L) continue;
+      const pv = w[i - 1] || '', nx = w[i + 1] || '';
+      const after = A.test(nx) || (/^(of|is)$/i.test(nx) && /^([a-z]|\d[\d.]*|less|greater|equal|negative|minus)$/i.test(w[i + 2] || '')) || (/^to$/i.test(nx) && /^the$/i.test(w[i + 2] || ''));
+      const before = B.test(pv) && (i === w.length - 1 || after || /^(is|and|,|\.|equals|all|close|in|right|okay)$/i.test(nx));
+      if (L === 'a' ? (after && !/^[b-hj-z]$/i.test(nx)) || (/^(of|from|half|times|plus|minus|equals|over)$/i.test(pv) && /^(to|and|[b-hj-z]|minus|plus|times|squared|inverse|,)$/i.test(nx)) : (after || before)) w[i] = L;
+    }
+    s = w.join(' ');
+  }
+  // bounds said with their variable on both ends, with or without "from" / "to" / "of":
+  // "integral from y equals 2 to y equals 5 of", "integral x equals 1 to x equals 3 integral y equals 2 y equals 5 x over y dy dx"
+  if (/\bintegral (?:from )?(?:[a-z]|theta|phi|rho) (?:equals|is) /i.test(s)) {
+    const BND = '((?:negative |minus )?(?:\\d[\\d.]*|[a-z]|pi|infinity|zero|one|two)(?: over (?:\\d+|[a-z]))?)';
+    s = s.replace(new RegExp(`\\bintegral (?:going )?(?:from )?([a-z]|theta|phi|rho) (?:equals|is) ${BND} (?:(?:up )?to )?\\1 (?:equals|is) ${BND}(?: of)?(?= (?:(?:the|open|negative|minus|integral|quantity|sine|cosine|natural|log|ln|square|e) |\\d|[a-z]\\b|[a-z]\\d)|)`, 'gi'), (m, v, lo, hi, off, all) => `integral from ${lo} to ${hi}${/^ (?:(?:the|open|negative|minus|integral|quantity|sine|cosine|natural|log|ln|square|e) |\d|[a-z]\b|[a-z]\d)/i.test(all.slice(off + m.length)) ? ' of' : ''}`);
+  }
+  // "evaluated at y equals 2 and y equals 5": the two ends of an evaluation bar
+  if (/\bevaluated (?:at|between) [a-z] (?:equals|is) /i.test(s)) s = s.replace(/\bevaluated (?:at|between) ([a-z]) (?:equals|is) (\S+) and \1 (?:equals|is) (\S+)/gi, (m, v, p, q) => (/^\d[\d.]*$/.test(p) && /^\d[\d.]*$/.test(q) && Number(p) > Number(q) ? `evaluated from ${v} equals ${q} to ${v} equals ${p}` : `evaluated from ${v} equals ${p} to ${v} equals ${q}`));
+  // "93 force minus 18 ...": "fourths" heard as "force" right after a whole number, an operator or the end after it
+  if (/\d force\b/i.test(s)) s = s.replace(/(?<=(?:^| )\d+ )force(?= (?:minus|plus|times|equals|is (?:\d|equal))\b| *$)/gi, 'fourths');
+  // "in the numerator we'd have y squared plus 12y plus 36 divided by 2y": everything said for the numerator is the numerator
+  if (/\bin the numerator\b/i.test(s)) s = s.replace(/\b(?:and |so |then )?in the numerator (?:we(?:'d| would| will|'ll)? (?:have|get|write|put)|we've got|you(?:'d| would)? (?:have|get)|(?:there )?is|i have|i'll write|goes) ((?:(?!\b(?:divided|over|equals|is|and|then|so|we|you|which|that)\b)[^,.])+?) (?:all )?(?:divided by|over) (?=\S)/gi, (m, num) => (mathRun(num) ? `the quantity ${num} all over ` : m));
+  // "... divided by 2y, we integrate that dy": the differential belongs to what was just said
+  if (/\bintegrat(?:e|ing) (?:that|this|it|all of that) d[a-z]\b/i.test(s)) s = s.replace(/ (?:and )?(?:then )?(?:we |you |i |we'll |and )?integrat(?:e|ing) (?:that|this|it|all of that) (?=d[a-z]\b)/gi, ' ');
+  // "x squared plus a constant divided by one plus cosine x": the constant is part of the numerator
+  if (/\bplus (?:a|some|an arbitrary) constant (?:all )?(?:divided by|over)\b/i.test(s)) s = s.replace(/\bplus (?:a|some|an arbitrary) constant (?=(?:all )?(?:divided by|over) )/gi, 'plus c ');
+  // "divided divided by": the word said twice
+  if (/\bdivided divided\b/i.test(s)) s = s.replace(/\bdivided (?:divided )+by\b/gi, 'divided by');
+  // "the log of 1 plus cosine x": nobody takes the log of 1 alone, the sum is the argument
+  if (/\b(?:log|logarithm) of (?:1|one) (?:plus|minus) /i.test(s)) s = s.replace(/\b((?:natural )?(?:log|logarithm)) of ((?:1|one) (?:plus|minus) (?:(?:sine|cosine|tangent|e to the) )?(?:\d*[a-z]|\d+)(?: (?:squared|cubed))?)(?= (?!times|over|divided|to the|squared|cubed|of\b)|$)/gi, '$1 of open paren $2 close paren');
+  // "95 of the time", "a 95 confidence interval": "percent" was swallowed
+  if (/\d (?:of the time|confidence)\b/i.test(s)) s = s.replace(/(?<=(?:^| )\d{2}(?:\.\d+)?) (?=of the time\b|confidence (?:interval|level)s?\b)/gi, ' percent ');
+  // a differential equation read out: "1 over x y prime minus 1 over x squared y equals x". The unknown y and
+  // its derivative are factors next to the coefficient, not part of its denominator.
+  if (/\by (?:double )?prime\b/i.test(s) && /\bover\b/i.test(s)) {
+    s = s.replace(/\b(over (?:\d*[a-z]|\d+)(?: (?:squared|cubed))?) (?=y (?:double )?prime\b)/gi, '$1 times ')
+      .replace(/\b(over (?:\d*[a-xz]|\d+)(?: (?:squared|cubed))?) y(?= (?:is|equals|plus|minus|,)\b| *$)/gi, '$1 times y');
+  }
+  // "multiply through by x, x cubed over 2 plus c times x": the instruction is not part of the formula
+  if (/\bmultipl(?:y|ying) (?:through|both sides|everything) by\b/i.test(s)) s = s.replace(/\b(multipl(?:y|ying) (?:through|both sides|everything) by (?:\d*[a-z]|\d+)) (?=(?:\d*[a-z]|\d+) (?:squared|cubed|over|plus|minus|times|to the)\b)/gi, '$1 , ');
+  if (/\boff\b/i.test(s)) s = s.replace(/(?<=\b(?:sine?|cosine|cos|tangent|tan|log|ln|root|[fgh]|prime|determinant|det|integral|limit|sum|partial|inverse|square|cube|value|product|derivative|gcd|sub [a-z0-9]) )off(?= (?:the |open |negative |minus )?(?:[a-z]\b|\d|quantity|paren|sine|cosine|pi|theta))/gi, 'of');
+  if (/\bwon\b/i.test(s)) s = s.replace(/(?<=\b(?:to|minus|plus|times|over|equals|negative|is|paren|parenthesis|from|[xy]|sub|by) )won(?= (?:plus|minus|times|over|divided|half|third|squared|equals|is|of|to|close|in|all|you get|[xyz])\b| *$| ,)/gi, 'one');
+  if (/\bhe (to the|raised to)\b/i.test(s)) s = s.replace(/\bhe (?=(?:to the|raised to(?: the)?) (?:[a-z]\b|\d|minus|negative|power))/gi, 'e ');
+  if (/\bequal\b/i.test(s)) s = s.replace(/(?<=\b(?:[a-z]|\d[\d.]*|\d+[a-z]+|squared|cubed|paren|prime) )equal (?=(?:the |negative |minus |open )?(?:[a-z]\b|\d|sine|cosine|pi|square|two\b|one\b|zero\b))(?!to\b|parts\b|sides\b|sign\b)/gi, 'equals ');
+  // a letter that ends the formula, then a word that closes the sentence ("... over 2a okay", "F of a right"):
+  // the letter is the variable, never an article or a pronoun
+  s = s.replace(/(?<=(?:\d ?|\b(?:of|over|times|minus|plus|equals|sub|[a-z]) )[a-z]) (?=(?:okay|ok|right|yeah|yes|alright|all right|good|great|and that's it|and that is it|you see|see)\b[ ,.?!]*$)/i, ' , ')
+    .replace(/(?<=(?:\d ?|\b(?:of|over|times|minus|plus|equals|sub) )a) (?=(?:okay|ok|does|which|because|if|when|where|yeah|alright)\b)/gi, ' , ');
+  const lead = (LEAD_FILL_RE.exec(s) || [''])[0];
+  if (lead) { const rest = s.slice(lead.length); if (rest && !/^(is|are|was|the|a|an|i|we|you|it|that|this)\b/i.test(rest)) { const r = wordingText(rest); return r === rest ? s : lead + r; } }
+
+  const one = `(?:[A-Za-z]|${GREEK_RE})`;
+  if (/\b(in (?:parentheses|parenthesis|parens|brackets)|quantity|all (?:squared|cubed))\b/i.test(s)) s = postfixGroups(s);
+  // plus or minus
+  // ("1 times 1 plus 2 times minus 2 plus minus 3 times 1" is plain arithmetic: plus, then a negative number)
+  if (/\b(plus minus|give or take)\b/i.test(s)) s = s.replace(/\bplus minus\b/gi, (m) => (/(?:^| )(?:[a-z]|pi|omega|sigma|theta|mu|bar|root|\d+[a-z]+)(?: |$)/i.test(s.replace(/\b(?:a|i)\b/gi, '')) ? 'plus or minus' : m))
+    .replace(/(?<=\b(?:[a-z]|\d[\d.]*|bar|hat) )give or take(?= (?:\d|the square root|square root|root\b|[a-z]\b))/gi, 'plus or minus');
+  // logarithms with a base, in any order
+  if (/\blog/i.test(s) && /\b(base|sub)\b/i.test(s)) {
+    s = s.replace(new RegExp(`\\b(?:the )?log(?:arithm)? of ([\\w.]+(?: [\\w.]+)?) (?:to the |to |with |in )?base ${N}(?= (?:is|equals|plus|minus|times|over)\\b| *$| ,)`, 'gi'), (m, x, b) => (mathRun(x) ? `log base ${b} of ${x}` : m))
+      .replace(new RegExp(`\\b(?:the )?logarithm (?:to the |to |with )?base ${N} of\\b`, 'gi'), 'log base $1 of')
+      .replace(new RegExp(`\\b(?:the )?base ${N} log(?:arithm)? of\\b`, 'gi'), 'log base $1 of')
+      .replace(new RegExp(`\\blog sub ${N} of\\b`, 'gi'), 'log base $1 of');
+  }
+  // other names for the bars and the root sign
+  s = s.replace(/\babs of\b/gi, 'the absolute value of');
+  if (/\b(radical|root)\b/i.test(s)) {
+    s = s.replace(/\bradical (?=(?:the quantity )?(?:[a-z]\b|\d))/gi, 'the square root of ').replace(/ all under the (?:square )?(?:root|radical)(?: sign)?\b/gi, ' ');
+    if (/\bunder (?:a|the) (?:square root|root|radical)\b/i.test(s)) {
+      const w = s.split(' '); const i = w.findIndex((x, k) => /^under$/i.test(x) && /^(a|the)$/i.test(w[k + 1] || ''));
+      const st = i > 0 ? mathRunBefore(w, i) : i;
+      if (i > 0 && st < i - 1) { let e = i + 2; while (e < w.length && /^(square|root|radical|sign)$/i.test(w[e])) e++; s = [...w.slice(0, st), 'the square root of', ...w.slice(st, i), ...w.slice(e)].join(' '); }
+    }
+  }
+  // "and then plus 1", "that equals", "is the fraction", "the product x y"
+  s = s.replace(/\band then (?=(?:plus|minus|times) )/gi, '').replace(/(?<=\b(?:[a-z]|\d[\d.]*|squared|cubed) )that (?=(?:equals|is equal to) )/gi, '')
+    .replace(/\b(is|equals) the fraction (?=[a-z\d])/gi, '$1 ').replace(/\bof the product (?=[a-z] [a-z]\b)/gi, 'of ');
+  // "the ratio of sine x to cosine x" is a fraction
+  if (/\bthe ratio of\b/i.test(s)) s = s.replace(/\bthe ratio of ((?:[\w.]+ ){1,6}?)to ((?:[\w.]+ ?){1,6}?)(?= *$| ,| \.| (?:is|equals|and|so|which)\b)/gi, (m, a, b) => (mathRun(a.trim()) && mathRun(b.trim()) && !/^\d+ $/.test(a) ? `${a}over ${b}` : m));
+  // "the square of a", "the cube of x"
+  if (/\bthe (square|cube) of\b/i.test(s)) s = s.replace(new RegExp(`\\bthe (square|cube) of (${one}|\\d+)(?= (?:plus|minus|is|equals|over|times|and)\\b| *$| ,)`, 'gi'), (m, k, x) => `${x} ${/square/i.test(k) ? 'squared' : 'cubed'}`);
+  // "a squared and b squared add up to c squared"
+  if (/\b(add up to|sum to)\b/i.test(s)) {
+    const w = s.split(' '); const k = w.findIndex((x, q) => /^(add|sum)$/i.test(x) && /^(up|to)$/i.test(w[q + 1] || ''));
+    const st2 = k > 0 ? mathRunBefore(w, k, 7) : k; const an = w.slice(Math.max(0, st2), k).findIndex((x) => /^and$/i.test(x));
+    // mathRunBefore stops at nothing for "and", so look for the "and" by hand
+    let a0 = -1; for (let q = k - 1; q > 0; q--) if (/^and$/i.test(w[q])) { a0 = q; break; }
+    if (a0 > 0 && mathRun(w.slice(a0 + 1, k).join(' '))) { const st = mathRunBefore(w, a0, 7); const e = /^up$/i.test(w[k + 1]) ? k + 3 : k + 2;
+      if (st < a0 && w[e]) s = [...w.slice(0, st), ...w.slice(st, a0), 'plus', ...w.slice(a0 + 1, k), 'equals', ...w.slice(e)].join(' '); }
+  }
+  // "you get" between two pieces of math is an equals sign; "if you square 7"
+  if (/\byou (get|end up with)\b|\bgives you\b/i.test(s)) {
+    s = s.replace(/\bif (?:you|we) square (\d+|[a-z])(?= (?:you|we) get\b)/gi, '$1 squared').replace(/\bif (?:you|we) integrate (?=[a-z\d])/gi, 'the integral of ')
+      .replace(/(?<=\b(?:\d[\d.]*|[a-z]|squared|cubed|d[a-z]) )(?:you get|we get|gives you|you end up with) (?=(?:negative |minus )?(?:\d|[b-hj-z]\b|one\b|a (?:half|third)\b))/gi, 'equals ');
+  }
+  // primes: "f dash of x", "y double dash", "f prime x equals"
+  if (/\b(dash|prime)\b/i.test(s)) s = s.replace(/\b([a-z]) double dash\b/gi, '$1 double prime').replace(/\b([fghy]) dash(?= (?:of|plus|minus|equals|is)\b)/gi, '$1 prime')
+    .replace(/\b([fgh]) prime ([xt])(?= (?:equals|is)\b)/gi, '$1 prime of $2');
+  // second derivative in Leibniz form
+  if (/\bd (squared|2|two) [a-z]\b/i.test(s)) s = s.replace(/\bd (?:squared|2|two) ([a-z]) (?:by |over )?d ([a-z]) (?:squared|2|two)\b/gi, 'd squared $1 over d $2 squared');
+  if (/\bpartial of\b/i.test(s)) s = s.replace(/\bthe ([b-hj-z]) partial of ([a-z])\b/gi, 'the partial of $2 with respect to $1');
+  // "the determinant of the matrix a", "times the vector v"
+  if (/\bthe (matrix|vector) [a-z]\b/i.test(s)) s = s.replace(/\b(of|times) the (?:matrix|vector) (?=[a-z] (?:minus|plus|times|equals|is|inverse|transpose)\b|[a-z] *$)/gi, '$1 ');
+  // "a to the minus 1 b" is the inverse times b
+  if (/\bto the (minus|negative) (1|one)\b/i.test(s)) s = s.replace(/\b([a-df-z]) to the (?:minus|negative) (?:1|one) (?=[a-z]\b(?! (?:squared|cubed|to the)\b))/gi, '$1 inverse ');
+  // n! / (k! (n-k)!): the product of factorials is the denominator
+  if (/\bfactorial (over|divided by) [a-z] factorial\b/i.test(s)) s = s.replace(/\b(over|divided by) ([a-z]) factorial (?:times )?((?:the quantity|open paren) [a-z] minus \2(?: close paren| close quantity)? factorial)/gi,
+    (m, o, k, rest) => `all over open paren ${k} factorial times ${rest.replace(/^the quantity (.*) factorial$/i, 'open paren $1 close paren factorial')} close paren`);
+  // comparisons in other words
+  if (/\b(below|above|lies in)\b/i.test(s)) s = s.replace(new RegExp(`\\b(${one}) is (below|above) (?=(?:negative |minus )?(?:\\d|point\\b|zero\\b))`, 'gi'), (m, x, k) => `${x} is ${/below/i.test(k) ? 'less' : 'greater'} than `)
+    .replace(/\b([a-z]) lies in (?=[a-z] (?:intersect|intersection|union|minus)\b|[a-z] *$)/gi, '$1 is in ');
+  // "negative 3 is less than x and x is less than or equal to 5": one chain
+  if (/\b(less|greater) than\b.* and /i.test(s)) s = s.replace(/\b((?:less|greater) than(?: or equal to)?) ([a-z]) and \2 (?=is (?:less|greater|at most|at least|strictly)\b)/gi, '$1 $2 ');
+  // "pi sixths", "3 pi halves"
+  if (/\bpi (halves|thirds|fourths|quarters|fifths|sixths|eighths|twelfths)\b/i.test(s)) s = s.replace(/\bpi (halves|thirds|fourths|quarters|fifths|sixths|eighths|twelfths)\b/gi, (m, d) => `pi over ${{ halves: 2, thirds: 3, fourths: 4, quarters: 4, fifths: 5, sixths: 6, eighths: 8, twelfths: 12 }[d.toLowerCase()]}`);
+  // the angle-sum formulas: "sine of a plus b equals sine a cosine b ..."
+  if (/\b(sine?|cosine|cos|tangent|tan) of [a-z]+ (plus|minus) [a-z]+ (equals|is)\b/i.test(s)) s = s.replace(/\b(sine?|cosine|cos|tangent|tan) of (a|alpha|x|u|theta) (plus|minus) (b|beta|y|v|phi) (?=(?:equals|is(?: equal to)?) (?:the )?(?:sine?|cosine|cos|tangent|tan|open paren)\b)/gi, '$1 of open paren $2 $3 $4 close paren ');
+  // "a and b are congruent mod n"
+  if (/\bare congruent\b/i.test(s)) s = s.replace(/\b([a-z]) and ([a-z]) are congruent (?=mod(?:ulo)? )/gi, '$1 is congruent to $2 ');
+  return s.replace(/\s+/g, ' ').trim();
 }
 
 // v1.16: a double integral whose two pairs of bounds are said one after the other,
@@ -561,6 +748,7 @@ const FRAME_OPS = (() => {
         [`${LEAD} starting (?:at|from|with) ${V} (?:equals|is) ${B}(?: ,)?(?: and)? (?:going|ending|running|stopping)(?: up)? (?:to|at) ${HI}`, (m) => ({ v: m[2], lo: m[3], hi: hi(m, 4) })],
         [`${LEAD} ${V} starts (?:at|from) ${B}(?: ,)?(?: and)? (?:ends|stops|goes)(?: up)? (?:at|to) ${HI}`, (m) => ({ v: m[2], lo: m[3], hi: hi(m, 4) })],
         [`${LEAD} ${V}${GO} from ${B} (?:up to|to|through) ${HI}`, (m) => ((m[1] || m[3]) ? { v: m[2], lo: m[4], hi: hi(m, 5) } : null)],
+        [`(?<=\\b(?:sum|summation|sigma)) ${V} from ${B} (?:up to|to|through) ${HI}`, (m) => ({ v: m[1], lo: m[2], hi: hi(m, 3) })], // v1.24: "the sum n from 0 to infinity ..."
         [`${LEAD} ${V} between ${B} and ${HI}`, (m) => (m[1] ? { v: m[2], lo: m[3], hi: hi(m, 4) } : null)],
         [`${LEAD}(?: from)? ${V} (?:equals|is) ${B} (?:up to|to|through) ${HI}`, (m) => ({ v: m[2], lo: m[3], hi: hi(m, 4) })],
       ],
@@ -613,6 +801,11 @@ function frameOne(s0, K) {
     const words = after.split(' ').filter(Boolean);
     let n = words.findIndex((x) => /^(,|is|are|equals|gives|and|we|so|which|then|that|because|but|when|if|where)$/i.test(x)); if (n < 0) n = words.length;
     F = words.slice(0, n).join(' '); post = words.slice(n).join(' ');
+    // v1.24: "... x to the n over n factorial right": up to four closing words of plain talk at the very end are not the body
+    if (!mathOnly(F) && n === words.length) for (let c = 1; c <= 4 && c < n; c++) {
+      const tail = words.slice(n - c);
+      if (lex(tail.join(' '), {}).every((x) => x.t === 'WORD' || x.t === 'FILLER') && mathOnly(words.slice(0, n - c).join(' '))) { F = words.slice(0, n - c).join(' '); post = tail.join(' '); break; }
+    }
     if (!mathOnly(F)) return s0;
   }
   return [pre, K.build(F, piece), post].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
@@ -648,8 +841,10 @@ const MATH_NOUNS = new Set(('rise run opposite adjacent hypotenuse new old origi
   + 'height width base radius diameter circumference work voltage current resistance perimeter output input').split(' '));
 function isMathNoun(t) { return !!t && t.t === 'WORD' && MATH_NOUNS.has(String(t.src || '').toLowerCase()); }
 
+// chemistry words of 2-3 letters that are never letter products ("an ion", "Le Chatelier", "mol")
+const CHEM_SHORT = new Set(['ion', 'le', 'mol', 'gas']);
 function isKnownWord(w) {
-  return ENGLISH.has(w) || FILLER.has(w) || w in NUM_WORDS || w in SCALE_WORDS || w in ORDINALS || w in FRACTION_DEN
+  return ENGLISH.has(w) || CHEM_SHORT.has(w) || FILLER.has(w) || w in NUM_WORDS || w in SCALE_WORDS || w in ORDINALS || w in FRACTION_DEN
     || w in FUNCS || GREEK.includes(w) || w in GREEK_ALIAS || PHRASE_MAP.has(w) || ['pi', 'nth', 'th', 'th.', 'pie'].includes(w) || /^[a-z]th$/.test(w);
 }
 
@@ -1302,6 +1497,7 @@ function postLex(toks, opts) {
   lectureLex(toks, opts);
   vectorLex(toks, opts);
   areaLex(toks, opts);
+  if (on(opts, 'R28')) plainLex(toks);
   const isMathy = (t) => t && !['WORD', 'FILLER', 'COMMA', 'AND'].includes(t.t) && !(t.weak && t.t === 'REL');
   // once "capital F" has been said, later "F of b" is the same capital function
   // Only later: "f of x dx equals capital F of b minus F of a" keeps the first f lowercase.
@@ -1912,8 +2108,13 @@ class Parser {
       }
       if (k.t === 'ALLOVER') { // R4: "all over" puts everything so far over the next term
         this.next();
-        const den = this.parseTerm();
+        let den = this.parseTerm();
         const num = terms.length === 1 ? terms[0] : { k: 'add', terms, ops };
+        // v1.24: "x plus 1 all over x minus 1": a two-term numerator over two terms that start with a letter
+        if (this.r('R28') && den && terms.length === 2 && this.at('OP') && ['+', '-'].includes(this.peek().v) && ['var', 'sub'].includes(den.k)) {
+          let q = this.i + 1, cnt = 0; while (this.toks[q] && ['VAR', 'NUM', 'SUB'].includes(this.toks[q].t)) { q++; cnt++; }
+          if (cnt >= 1 && cnt <= 3 && (!this.toks[q] || ['REL', 'COMMA'].includes(this.toks[q].t)) && !this.stopped()) { const op = this.next().v; const t2 = this.parseTerm(); if (t2) den = { k: 'add', terms: [den, t2], ops: ['+', op] }; }
+        }
         return this.continueAdditive({ k: 'frac', num, den });
       }
       if (k.t === 'OVER' && this.pendingNumeratorGreedy) {
@@ -2600,7 +2801,13 @@ class Parser {
         this.next();
         if (this.at('OF')) this.next();
         let inner;
-        if (this.at('QTY')) inner = this.parseQuantity().e;
+        const qspan = (() => { if (!this.at('QTY') || !this.r('R28')) return null; const rest = this.toks.slice(this.i + 1); const e = rest.findIndex(t => ['REL', 'COMMA'].includes(t.t)); return e < 0 ? rest : rest.slice(0, e); })();
+        // v1.24: under a root, "the quantity a squared plus b squared" is the whole radicand, and
+        // "the quantity x 2 minus x 1 squared plus the quantity y 2 minus y 1 squared" is a sum of squares
+        if (qspan && qspan.length && !qspan.some(t => ['RPAR', 'OVER', 'ALLOVER', 'ALLPOST'].includes(t.t)) && (qspan.some(t => t.t === 'QTY') || (qspan[qspan.length - 1].t === 'POST' && qspan.filter(t => t.t === 'POST').length >= 2))) {
+          if (!qspan.some(t => t.t === 'QTY')) this.next();
+          inner = this.withStop((t) => ['REL', 'COMMA'].includes(t.t), () => this.parseAdditiveTight());
+        } else if (this.at('QTY')) inner = this.parseQuantity().e;
         else if (this.r('R6') && this.sqrtGreedy()) { inner = this.withStop((t) => t.t === 'PLUSC' || t.quadOver, () => this.parseAdditiveTight()); this.flag('sqrt-scope'); }
         else { const st = this.i; inner = this.withStop((t, p) => t.t === 'ETHE' && p.i > st, () => this.parseFactorChain()); } // "root 2 pi e to the ...": e is outside
         if (!inner) return { k: 'raw', v: '\\sqrt{}' };
@@ -2888,6 +3095,7 @@ class Parser {
     const closeLater = this.toks.slice(this.i).some(t => t.t === 'RPAR');
     const inner = this.withStop((t, p) => {
       if (t.t === 'RPAR') return true;
+      if (t.t === 'ALLOVER' && !closeLater && p.r('R28')) return true; // v1.24: "the quantity ... all over 2"
       // an unclosed quantity ends where a teacher's closing parenthesis would go:
       // before "equals", before "times the quantity", before "over 2" / "over the quantity"
       if (!closeLater && p.i > p.qtyStart && p.qtyDepthHasOp()) {
@@ -2900,10 +3108,14 @@ class Parser {
           if (!n2 || ['REL', 'COMMA', 'AND'].includes(n2.t) || (n2.t === 'OP' && ['+', '-'].includes(n2.v))) return true;
         }
         if (t.t === 'OVER' && nx && (nx.t === 'NUM' || nx.t === 'QTY')) return true;
+        // v1.24: "the quantity x minus mu over sigma [equals ...]": one letter after "over" at the end is the denominator
+        if (t.t === 'OVER' && nx && nx.t === 'VAR' && p.qtyHasSum() && p.r('R28')) { const n2 = p.toks[p.i + 2]; if (!n2 || ['REL', 'COMMA'].includes(n2.t)) return true; }
       }
       if ((t.t === 'POST' && (t.v === '^2' || t.v === '^3' || t.v === '^{-1}' || t.v === '^T' || t.v === '!')) || t.t === 'ALLPOST' || t.t === 'POW') {
         const nx = p.toks[p.i + 1];
         const closesQuantity = !nx || ['REL', 'COMMA', 'AND', 'OP', 'RPAR', 'OVER'].includes(nx.t) && !(nx.t === 'OP' && nx.v === '*' && false);
+        // v1.24: "the quantity negative b plus or minus the square root of b squared minus 4ac over 2a": the power belongs to the root
+        { const b1 = p.toks[p.i - 2], b2 = p.toks[p.i - 3]; if (p.r('R28') && t.t === 'POST' && ((b1 && b1.t === 'SQRT') || (b1 && b1.t === 'OF' && b2 && b2.t === 'SQRT'))) return false; }
         if (closesQuantity && p.qtyDepthHasOp()) return true;
         // "the quantity x y squared" -> (xy)^2: a product named as a quantity is squared as a whole
         if (!closeLater && t.t === 'POST' && p.i - p.qtyStart >= 2 && (!nx || ['REL', 'COMMA'].includes(nx.t))) return true;
@@ -2911,7 +3123,9 @@ class Parser {
         if (!closeLater && t.t === 'POW' && p.qtyDepthHasOp()) {
           let q = p.i + 1, cnt = 0;
           while (p.toks[q] && ['NUM', 'VAR', 'ORD', 'POWEND', 'NEG'].includes(p.toks[q].t)) { q++; cnt++; }
-          if (cnt >= 1 && cnt <= 3 && (!p.toks[q] || ['REL', 'COMMA', 'AND'].includes(p.toks[q].t))) return true;
+          if (cnt >= 1 && cnt <= 3 && (!p.toks[q] || ['REL', 'COMMA', 'AND', 'AS'].includes(p.toks[q].t))) return true;
+          // v1.24: "the quantity x minus h to the second power plus k": the word "power" ends the exponent
+          if (p.r('R28') && cnt >= 1 && cnt <= 2 && p.toks[q - 1].t === 'POWEND' && p.toks[q] && p.toks[q].t === 'OP') return true;
         }
         return false;
       }
@@ -3301,7 +3515,10 @@ function latexOf(n) {
     case 'frac': {
       // a fraction bar already groups: "the quantity x plus 1 over 2" is \frac{x+1}{2}, not \frac{(x+1)}{2}
       const bare = (x) => (x.k === 'group' && x.open === '(' && x.close === ')' && x.e ? x.e : x);
-      return '\\frac{' + latexOf(bare(n.num)) + '}{' + latexOf(bare(n.den)) + '}';
+      let numL = latexOf(bare(n.num));
+      // v1.24: a numerator that is one parenthesis from end to end loses it too
+      if (numL[0] === '(' && numL[numL.length - 1] === ')') { let d = 0, whole = true; for (let q = 0; q < numL.length - 1; q++) { if (numL[q] === '(') d++; else if (numL[q] === ')') d--; if (d === 0) { whole = false; break; } } if (whole) numL = numL.slice(1, -1); }
+      return '\\frac{' + numL + '}{' + latexOf(bare(n.den)) + '}';
     }
     case 'pow': {
       const b = n.b.k === 'func' || n.b.k === 'frac' ? '(' + latexOf(n.b) + ')' : wrap(n.b, 10);
@@ -3383,6 +3600,17 @@ const PENALTY = { 'over-denominator-scope': 0.8, 'over-numerator-scope': 0.75, '
   'sqrt-scope': 0.85, 'number-number': 0.5, 'dangling-op': 0.6, 'dangling-over': 0.6, 'unclosed-paren': 0.8 };
 
 function parseMath(toks, opts) {
+  // "x times the natural log of 5 minus x times the natural log of 2 dx": an integrand read out after its
+  // integral sign was already written. The differential closes the whole expression, not the last factor.
+  const lastRel = toks.map(t => t.t).lastIndexOf('REL');
+  if (on(opts, 'R28') && toks.length >= 4 && toks[toks.length - 1].t === 'DIFF' && !toks[toks.length - 1].elem
+    && toks.filter(t => t.t === 'DIFF').length === 1 && toks.slice(lastRel + 1).some(t => t.t === 'OP' && /^times$/i.test((t.src || '').trim()))
+    && !toks.some(t => ['INT', 'DERIV', 'PDERIV', 'PARTIAL', 'COMMA', 'AND', 'LIM', 'BIGOP', 'EVAL'].includes(t.t)) && !toks.slice(lastRel + 1).some(t => t.t === 'OVER')
+    && toks.slice(0, lastRel + 1).every(t => t.t !== 'REL' || t.v === '=')
+    && !['OP', 'OF', 'POW', 'SUB', 'DOT'].includes(toks[toks.length - 2].t) && !(toks[toks.length - 2].t === 'VAR' && toks[toks.length - 2].v === 'd')) {
+    const r = parseMath(toks.slice(0, -1), opts);
+    return { ...r, latex: `${r.latex} \\, d${toks[toks.length - 1].v}` };
+  }
   const p = new Parser(toks, opts);
   // R15b needs to know whether "over" closes the expression: compute once here
   markNumeratorGreedy(toks, opts);
@@ -3470,52 +3698,6 @@ function markNumeratorGreedy(toks, opts) {
 /* a slot the grammar carries as one symbol; the LaTeX is put back after.   */
 /* ----------------------------------------------------------------------- */
 
-const SCI_TWO = ['Na', 'Cl', 'Ca', 'Fe', 'Cu', 'Zn', 'Ag', 'Al', 'Br', 'Li', 'Mn', 'Pb']; // common in intro chem; Mg, Ne, He, Ar left out: they clash with "m g", "n e", "h e"
-const SCI_ONE = new Set('H C N O F P S K I B'.split(' '));
-const SCI_NUM = { two: '2', three: '3', four: '4', five: '5', six: '6', one: '1' };
-const SCI_ARROW = /\b(yields|goes to|go to|gives|produces|reacts to form|forms)\b/i;
-const SCI_EQ = /\b(is in equilibrium with|equilibrium arrow|double arrow|equilibrium)\b/i;
-
-// Parse a run of tokens starting at i as a species (formula + optional charge).
-// Returns { end, letters: [...], latexWords, charge } or null.
-function species(tok, i, chem, any = false) {
-  const parts = []; let j = i;
-  while (j < tok.length) {
-    const t = tok[j], n = tok[j + 1];
-    if (chem && n && /^[a-z]$/i.test(t) && /^[a-z]$/i.test(n) && SCI_TWO.includes(t.toUpperCase() + n.toLowerCase())) {
-      parts.push({ el: t.toUpperCase() + n.toLowerCase() }); j += 2; continue;
-    }
-    const T = t.length === 1 ? t.toUpperCase() : t;
-    const generic = /^[AB]$/.test(T) && (any || (parts.length && parts[parts.length - 1].el === 'H'));
-    if (/^[A-Z]$/.test(T) && (SCI_ONE.has(T) || generic || any)) { parts.push({ el: T }); j++; continue; }
-    if (parts.length && (/^\d+$/.test(t) || SCI_NUM[t.toLowerCase()])) { parts.push({ n: /^\d+$/.test(t) ? t : SCI_NUM[t.toLowerCase()] }); j++; continue; }
-    break;
-  }
-  if (!parts.some((p) => p.el)) return null;
-  let charge = '';
-  const w = (tok[j] || '').toLowerCase();
-  if (w === 'plus' || w === 'minus') {
-    const after = (tok[j + 1] || '').toLowerCase();
-    // "plus" is a charge when nothing species-like follows it (end, arrow, "plus", aqueous, times...)
-    const addition = after && (/^\d+$/.test(after) || (/^[a-z]$/.test(after) && after !== 'a') || SCI_TWO.some((e) => e.toLowerCase() === after));
-    const pm = w === 'plus' && (after === 'minus' || after === 'or'); // "i plus or minus root 5"
-    if (!pm && (!addition || after === 'plus' || after === 'minus')) {
-      // "S O 4 2 minus" (two numbers) and "F e 3 plus" (one element) end in the charge size
-      const last = parts[parts.length - 1], prev = parts[parts.length - 2];
-      const mag = last.n && (prev.n || parts.filter((p) => p.el).length === 1) ? parts.pop().n : '';
-      charge = `${mag}${w === 'plus' ? '+' : '-'}`; j++;
-    }
-  }
-  return { end: j, parts, charge };
-}
-
-function speciesLatex(s) {
-  let out = '';
-  for (const p of s.parts) out += p.el ? p.el : `_{${p.n}}`;
-  return out.replace(/_\{(\d)\}/g, '_$1') + (s.charge ? `^{${s.charge}}` : '');
-}
-
-
 const SCI_UNIT = {
   meter: 'm', meters: 'm', metre: 'm', metres: 'm', second: 's', seconds: 's', kilogram: 'kg', kilograms: 'kg',
   gram: 'g', grams: 'g', newton: 'N', newtons: 'N', joule: 'J', joules: 'J', kilojoule: 'kJ', kilojoules: 'kJ', watt: 'W', watts: 'W',
@@ -3544,9 +3726,19 @@ function unitGroup(tok, i) {
 }
 // "9.8 meters per second squared" -> slot; returns [latex, next index] or null
 function unitsAt(tok, i) {
+  // "0.05 per second", "per molar per second": a rate constant's units
+  if ((tok[i] || '').toLowerCase() === 'per' && /^(seconds?|minutes?|molar|hours?)$/i.test(tok[i + 1] || '')) {
+    const inv = []; let j = i;
+    while ((tok[j] || '').toLowerCase() === 'per') { const g = unitGroup(tok, j + 1); if (!g) break; inv.push(...g[0]); j = g[1]; }
+    if (inv.length) return [`\\,\\mathrm{${inv.map((u) => `${u}^{-1}`).join('\\,')}}`, j];
+  }
   const num = unitGroup(tok, i); if (!num) return null;
   let [top, j] = num; const bottom = [];
-  while ((tok[j] || '').toLowerCase() === 'per') { const g = unitGroup(tok, j + 1); if (!g) break; bottom.push(...g[0]); j = g[1]; }
+  while ((tok[j] || '').toLowerCase() === 'per') {
+    // "joules per k per mole": a lone k after "per" is kelvin
+    if (/^k$/i.test(tok[j + 1] || '')) { bottom.push('K'); j += 2; continue; }
+    const g = unitGroup(tok, j + 1); if (!g) break; bottom.push(...g[0]); j = g[1];
+  }
   if (top.length === 1 && top[0] === '^\\circ C' && !bottom.length) return ['^\\circ\\mathrm{C}', j];
   const join = (a) => a.join('\\cdot ');
   let body = join(top);
@@ -3567,43 +3759,12 @@ function sciRewrite(text) {
     }
     t = ` ${o.join(' ')} `;
   }
-  t = t.replace(/\bp ?o ?h\b/gi, () => put('pOH')).replace(/\bp ?h\b/gi, () => put('pH'));
-  // capital state functions only where the sentence is thermodynamics ("delta u" is also a small change in u)
-  const thermo = /\bdelta [ghs] (naught|nought)\b|\b(enthalpy|entropy|gibbs|free energy|internal energy|spontaneous|heat|reaction)\b|\b(r t|n f e|q minus w|q plus w|q rev|p delta v|t delta s)\b/i.test(t)
-    || (t.match(/\bdelta [ghseu]\b/gi) || []).length >= 2;
-  if (thermo) t = t.replace(/\bdelta ([GHSU])\b( (naught|nought|not|knot)\b)?/gi, (m, l, n) => put(`\\Delta ${l.toUpperCase()}${n ? '^\\circ' : ''}`));
-  t = t.replace(/\b(e) (naught|nought)\b/gi, () => put('E^\\circ'));
-  t = t.replace(/\bp ?k ?(a|b|w)\b/gi, (m, s) => put(`pK_${s.toLowerCase()}`));
-  // equilibrium constants: K_sp, K_eq, K_w always; K_a, K_b, K_c, K_p only where a constant can stand
-  // (not "n choose k p to the k", not "k a squared")
-  t = t.replace(/\bK (sp|eq|w)\b/gi, (m, s) => ` capital K sub ${s.toLowerCase()} `);
-  if (!/\bchoose\b/i.test(t)) t = t.replace(/\bK (a|b|c|p)\b(?= (equals|is|times|over|plus|minus|of)\b| *$)/gi, (m, s) => ` capital K sub ${s.toLowerCase()} `);
-  const chem = /concentration/i.test(t) || new RegExp(`\\b[hcnofpskib] (\\d+ )?[a-z]?\\s*(\\d+ )?(yields|produces|reacts to form|forms|${SCI_EQ.source.slice(3, -3)})\\b`, 'i').test(t)
-    // "goes to" and "gives" are everyday words ("n goes to infinity"): they need a formula with a count next to them
-    || /\b[chno] \d+ [chno] \d+ [chno]\b/i.test(t) // "c 6 h 12 o 6"
-    || /\b[hcnofpskib] \d+ (goes to|go to|gives)\b/i.test(t) || /\b(goes to|go to|gives) (\d+ )?[hcnofpskib] ([hcnofpskib] )?\d+\b/i.test(t)
-    || new RegExp(`\\b(${SCI_TWO.map((e) => `${e[0]} ${e[1]}`).join('|')})\\b`, 'i').test(t);
-  if (!chem) return { text: t.trim(), slots };
-  const tok = t.trim().split(/\s+/); const out = [];
-  for (let i = 0; i < tok.length; i++) {
-    const lw = tok[i].toLowerCase();
-    if (lw === 'the' && (tok[i + 1] || '').toLowerCase() === 'concentration' && (tok[i + 2] || '').toLowerCase() === 'of') {
-      const s = species(tok, i + 3, true, true);
-      if (s) { out.push(put(`[${speciesLatex(s)}]`)); i = s.end - 1; continue; }
-    }
-    if (lw === 'the') {
-      const s = species(tok, i + 1, true, true);
-      if (s && (tok[s.end] || '').toLowerCase() === 'concentration') { out.push(put(`[${speciesLatex(s)}]`)); i = s.end; continue; }
-    }
-    const s = species(tok, i, true);
-    if (s && (s.parts.length > 1 || s.charge || s.parts[0].el.length === 2)) { out.push(put(speciesLatex(s))); i = s.end - 1; continue; }
-    out.push(tok[i]);
-  }
-  t = out.join(' ').replace(/\s+/g, ' ');
-  // an arrow only between two species ("delta t goes to 0" is a limit, "the equilibrium shifts" is talk)
-  const SP = '(zqslot[a-z]|[a-z])';
-  t = t.replace(new RegExp(`\\b${SP} (is in equilibrium with|equilibrium arrow|double arrow|equilibrium) (?=(\\d+ )?${SP}\\b)`, 'gi'), (m, a) => `${a} ${put('\\rightleftharpoons')} `);
-  t = t.replace(new RegExp(`\\b${SP} (yields|goes to|go to|gives|produces|reacts to form|forms) (?=(\\d+ )?${SP}\\b)`, 'gi'), (m, a) => `${a} ${put('\\rightarrow')} `);
+  // v1.24: "u v minus the integral of v du" is integration by parts, not an ion
+  if (/\b(integral|integrate|antiderivative|d ?[uv]\b)/i.test(t)) t = t.replace(/\b[Uu] [Vv]\b(?= (?:minus|plus)\b)/g, () => put('uv'));
+  t = ` ${physRewrite(t, put, slots)} `; // physics quantities (physics.js)
+  // chemistry (formulas, ions, [X], arrows, pH and K, Delta G/H/S, E naught, kinetics): chemistry.js
+  const ch = chemRewrite(t, put);
+  t = chemLetters(ch.text, put, ch);
   return { text: t.replace(/\s+/g, ' ').trim(), slots };
 }
 
@@ -3612,7 +3773,7 @@ function sciMark(text) {
   if (!slots.length) return { text: t, slots, back: (x) => x };
   const marked = t.replace(/zqslot([a-z])/g, (m, c) => `capital Z sub ${c.charCodeAt(0) - 96 + 90}`);
   const back = (x) => String(x).replace(/Z_\{?(\d+)\}?/g, (m, n) => { const k = Number(n) - 91; return k >= 0 && k < slots.length ? ` ${slots[k]} ` : m; })
-    .replace(/capital Z sub (\d+)/g, (m, n) => { const k = Number(n) - 91; return k >= 0 && k < slots.length ? slots[k] : m; })
+    .replace(/capital Z sub (\d+)/gi, (m, n) => { const k = Number(n) - 91; return k >= 0 && k < slots.length ? slots[k] : m; })
     .replace(/\s+/g, ' ').trim()
     // a unit right after "10 to the negative 19" ends the exponent: 10^{-19}\,\mathrm{C}
     .replace(/\^\{([^{}]*?)\s*(\\,\\mathrm\{(?:[^{}]|\{[^{}]*\})*\})\s*\}/g, '^{$1}$2');
@@ -3703,6 +3864,37 @@ function lectureLex(toks, opts) {
       let e = k + 5; if (toks[e] && toks[e].t === 'SUB' && toks[e + 1] && toks[e + 1].t === 'NUM') e += 2;
       const a = (pv && pv.t === 'FILLER' && /^the$/i.test((pv.src || '').trim())) ? k - 1 : k;
       toks.splice(a, e - a, toks[k + 2], L(), ...toks.slice(k + 4, e), R()); continue;
+    }
+    // "[the] probability [that] Y2 is heads given Y1 is heads", "probability X equal to i given Y1 is heads",
+    // "the probability Y1 is heads and X equal to i": events said in words -> P(Y_2 = H \mid Y_1 = H), P(Y_1 = H, X = i)
+    if (wsrc(t, /^probability$/i) && nx) {
+      const ev = (j) => {
+        if (!isLetter(toks[j])) return null;
+        let e = j + 1; if (toks[e] && toks[e].t === 'SUB' && toks[e + 1] && toks[e + 1].t === 'NUM') e += 2; else if (toks[e] && toks[e].t === 'NUM' && /^\d$/.test(String(toks[e].v))) { toks.splice(e, 0, { t: 'SUB', src: '', implied: true }); e += 2; }
+        const r = toks[e]; if (!r || !((r.t === 'REL' && r.v === '=') || wsrc(r, /^(equal|equals)$/i))) return null;
+        let v = e + 1; if (wsrc(r, /^equal$/i) && toks[v] && toks[v].t === 'TO') v++;
+        const x = toks[v]; if (!x) return null;
+        let val;
+        if (wsrc(x, /^(heads?|tails?)$/i)) val = { t: 'VAR', v: /^h/i.test(x.src) ? 'H' : 'T', src: x.src, letter: true };
+        else if ((isLetter(x) || x.t === 'NUM') && !(toks[v + 1] && ['POW', 'POST', 'OVER', 'OF', 'SUB'].includes(toks[v + 1].t))) val = x; else return null;
+        return { end: v + 1, out: [...toks.slice(j, e), { t: 'REL', v: '=', src: r.src }, val] };
+      };
+      let j = k + 1; if (wsrc(toks[j], /^that$/i)) j++;
+      const e1 = ev(j);
+      if (e1) {
+        let q = e1.end, link = null;
+        if (toks[q] && ((toks[q].t === 'REL' && toks[q].given) || wsrc(toks[q], /^given$/i))) { link = { t: 'REL', v: '\\mid', given: true, src: toks[q].src }; q++; if (wsrc(toks[q], /^that$/i)) q++; }
+        else if (toks[q] && toks[q].t === 'AND') { link = { t: 'COMMA', src: toks[q].src, implied: true }; q++; }
+        const e2 = link ? ev(q) : null;
+        // one event alone: heads / tails, or a random variable X, Y, Z or a subscripted one ("the probability p is 0.5" is p = 0.5)
+        const coin = /^(heads?|tails?)$/i.test(e1.out[e1.out.length - 1].src || '');
+        const rv = /^[xyz]$/i.test(toks[j].v || '') || e1.out.length > 3;
+        if (e2 || coin || rv) {
+          const a = (pv && pv.t === 'FILLER' && /^the$/i.test((pv.src || '').trim())) ? k - 1 : k;
+          const out = [{ t: 'VAR', v: 'P', src: 'probability' }, L(), ...e1.out, ...(e2 ? [link, ...e2.out] : []), R()];
+          toks.splice(a, (e2 ? e2.end : e1.end) - a, ...out); k = a + out.length - 1; continue;
+        }
+      }
     }
     // "[the] probability that X is equal to k [is ...]" -> P(X = k)
     if (wsrc(t, /^probability$/i) && wsrc(nx, /^that$/i) && isLetter(toks[k + 2]) && toks[k + 3] && toks[k + 3].t === 'REL') {
@@ -3964,6 +4156,7 @@ function alternativesFor(toks, opts, main) {
 function convert(transcript, options = {}) {
   try {
     const opts = options || {};
+    wordingOn = on(opts, 'R28');
     if (/\b(integrals?|integrate[sd]?|integrating|sum|summation|sigma|summing|add(?:ing)? up|limit|derivative|differentiat\w+|partial\w*)\b/i.test(String(transcript || ''))) { // before the units rewrite reads "2 second" as seconds
       const t0 = String(transcript).replace(/,/g, ' , ').replace(/\s+/g, ' ').trim(), t1 = frameOperator(frameIntegral(splitBounds(t0)));
       if (t1 !== t0) transcript = t1;
@@ -4039,6 +4232,34 @@ const converter = { id: 'grammar', name: 'Spoken-math grammar v1', convert };
 
 // v1.23 (R26): every area of math, after the topic passes. Guards for the shared tables (WRAP, BINOF),
 // propositional logic, Z/nZ, named groups S_n, intervals, preimages, two-argument gcd/lcm/max/min.
+// v1.24 (R28): math words inside ordinary sentences stay words ("a prime example", "that goes for all of
+// you", "a third of the class", "times are tough", "I will be in my office", "give you a second to think").
+function plainLex(toks) {
+  const W = (t) => ({ t: 'WORD', src: t.src });
+  const plain = (t) => !t || t.t === 'WORD' || t.t === 'FILLER';
+  const low = (t) => String((t && t.src) || '').toLowerCase();
+  for (let k = 0; k < toks.length; k++) {
+    const t = toks[k], pv = toks[k - 1], nx = toks[k + 1], n2 = toks[k + 2];
+    if (t.t === 'VAR' && low(t) === 'a' && nx && nx.t === 'POST' && low(nx) === 'prime' && n2 && n2.t === 'WORD' && (!pv || !['VAR', 'NUM', 'OP', 'OF', 'POST', 'OVER'].includes(pv.t))) { toks[k] = W(t); toks[k + 1] = W(nx); continue; }
+    if (t.t === 'PREFIX' && /forall/.test(t.v || '') && nx && (nx.t === 'OF' || nx.t === 'WORD' || nx.t === 'FILLER')) { toks[k] = W(t); continue; }
+    if (t.t === 'FRAC' && /^(a|one) (half|third|quarter|fourth|fifth|tenth)$/.test(low(t)) && nx && nx.t === 'OF' && n2 && plain(pv) && (low(n2) === 'the' ? toks[k + 3] && toks[k + 3].t === 'WORD' : n2.t === 'WORD')) { toks[k] = W(t); continue; }
+    // "n will be one of the roots", "x is two of those": a count of things, not n = 1
+    if (t.t === 'NUM' && /^(one|two|three|four|five|six|seven|eight|nine|ten)$/.test(low(t)) && nx && nx.t === 'OF' && n2
+      && (/^(them|these|those|us|you)$/.test(low(n2)) || (/^(the|these|those|its|our|my|your|their|his|her)$/.test(low(n2)) && toks[k + 3] && ((toks[k + 3].t === 'WORD' && low(toks[k + 3]).length > 2) || (toks[k + 3].t === 'NUM' && /^[a-z]+$/.test(low(toks[k + 3])) && toks[k + 4] && toks[k + 4].t === 'WORD' && low(toks[k + 4]).length > 2))))) {
+      toks[k] = W(t); if (toks[k + 3] && toks[k + 3].t === 'NUM') toks[k + 3] = W(toks[k + 3]);
+      if (pv && pv.t === 'REL' && /^(is|are|was|will be|would be|must be|can be|could be|has to be|should be|might be|may be)$/.test(low(pv))) toks[k - 1] = W(pv);
+      continue;
+    }
+    if (t.t === 'OP' && low(t) === 'times' && plain(pv) && nx && nx.t === 'REL' && /^(are|were|have)$/.test(low(nx))) { toks[k] = W(t); toks[k + 1] = W(nx); continue; }
+    if (t.t === 'VAR' && t.src === 'I' && plain(pv) && nx && ((nx.t === 'WORD' && /^(will|am|have|had|think|want|need|hope|would|can|could|should|was|do|did|see|know|guess|mean)$/.test(low(nx))) || (nx.t === 'REL' && /^will be$/.test(low(nx))))) {
+      toks[k] = W(t);
+      if (nx.t === 'REL') { toks[k + 1] = W(nx); if (n2 && n2.t === 'REL' && low(n2) === 'in' && plain(toks[k + 3])) toks[k + 2] = W(n2); }
+      continue;
+    }
+    if (t.t === 'VAR' && low(t) === 'a' && nx && nx.t === 'ORD' && /^(second|minute|moment)$/.test(low(nx)) && n2 && (n2.t === 'TO' || n2.t === 'WORD') && plain(pv)) { toks[k] = W(t); toks[k + 1] = W(nx); if (n2.t === 'TO' && plain(toks[k + 3])) toks[k + 2] = W(n2); continue; }
+  }
+  return toks;
+}
 function areaLex(toks, opts) {
   if (!on(opts, 'R26')) return;
   const W = (t) => ({ t: 'WORD', src: t.src });

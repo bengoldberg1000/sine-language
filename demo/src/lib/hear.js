@@ -30,7 +30,7 @@ const TARGETS = [
 // How a target sounds when its spelling does not show it.
 const SOUNDS_LIKE = { ln: 'ellen', dx: 'deeex', dy: 'deewhy', dt: 'deetee', n: 'en', m: 'em', k: 'kay', pi: 'pie', rho: 'row', mu: 'mew', phi: 'fie', tau: 'tow', theta: 'thayta', sine: 'sign', cosine: 'cosign', raised: 'rayzd', squared: 'skwaird', cubed: 'kyoobd', integral: 'intigral', sub: 'sub' };
 
-const NUMBER_SOUNDS = { to: '2', too: '2', for: '4', fore: '4', ate: '8', won: '1', tree: '3', sex: '6', tin: '10' };
+const NUMBER_SOUNDS = { to: '2', too: '2', toe: '2', for: '4', fore: '4', ate: '8', won: '1', tree: '3', sex: '6', tin: '10', hero: '0' };
 
 // Little words that are never repaired here (too common next to math).
 const KEEP = new Set(('a an the is are was were be been am it its this that these those there here so and or but if then than as at by for from in into of on to with we you i he she they them us our your my me do does did have has had get gets got can could will would should may might must not no yes just also now well okay ok all any some each every one two three four five six seven eight nine ten zero what which who when where why how because since while about up down out off very more most less same other both such let say says said see means mean gives give given like call called take takes make makes write right left know think want need going go goes come becomes become over under between plus minus times equals equal squared cubed').split(' '));
@@ -38,7 +38,11 @@ const KEEP = new Set(('a an the is are was were be been am it its this that thes
 // Words that are already math to the converter: never suspects.
 const KNOWN = new Set([...TARGETS, ...'cos sin tan sec csc cot square cube natural point percent degrees degree quantity parenthesis paren open close bracket matrix vector determinant transpose inverse dot cross mod choose given union intersect subset element probability mean variance deviation function variable constant fraction numerator denominator exponent base radius area volume zero'.split(' '),
   // all-areas vocabulary (grammar v1.23, docs/all-math-map.md): words that carry the notation, never mishearings
-  ...'onto under residue projection isomorphic homeomorphic subgroup normal converges divides complement cardinality conjugate supremum infimum ceiling floor reciprocal interval image preimage negation implies modulus symmetric cyclic dihedral transform'.split(' ')]);
+  ...'onto under residue projection isomorphic homeomorphic subgroup normal converges divides complement cardinality conjugate supremum infimum ceiling floor reciprocal interval image preimage negation implies modulus symmetric cyclic dihedral transform'.split(' '),
+  // physics quantity subscripts and names (src/converters/physics.js): F net, R equivalent, Q enclosed, v escape, the emf
+  ...'net average avg enclosed enc equivalent initial final escape esc beat gravity cold hot rms emf maximum max minimum min hat bar direction commutator naught'.split(' '),
+  // chemistry vocabulary (src/converters/chemistry.js): words that carry the notation
+  ...'per our your joule joules kilojoule kilojoules kelvin liter liters litre litres coulomb coulombs volt volts gram grams torr rate law half life naught nought cell cathode anode concentration equilibrium aqueous solid liquid gas molar molarity hydronium hydroxide ion ions yields produces arrow reaction reactants products sys surr univ rxn rev reversible universe system surroundings formation standard partial pressure total activation electrons electron moles mole initial original kelvin atm sodium chloride zinc copper iron silver calcium lithium magnesium aluminum potassium carbon nitrogen oxygen hydrogen uranium base acid poh pka pkb pkw orbital orbitals octahedral'.split(' ')]);
 
 // Rough sound of a word: consonant skeleton, with a mark for a leading vowel.
 export function soundKey(word) {
@@ -78,7 +82,9 @@ export function soundAlikes(heard, max = 4) {
   const out = [];
   for (const t of TARGET_KEYS) {
     if (t.word === heard.toLowerCase()) continue;
-    const dist = Math.min(soundDistance(key, t.key), soundDistance(key, t.key2));
+    let dist = Math.min(soundDistance(key, t.key), soundDistance(key, t.key2));
+    // a final "er" / "ar" / "or" is often an "a" that was heard with an r ("theater" theta, "delter" delta, "sigmar" sigma)
+    if (dist > 0 && key.length >= 3 && /[aeiou]r$/i.test(heard) && /[a]$/.test(t.word)) dist = Math.min(dist, 0.25 + soundDistance(key.slice(0, -1), t.key2));
     const longest = Math.max(key.length, t.key.length);
     // Short sounds must match exactly; longer ones may differ by one step.
     const limit = longest <= 2 ? 0 : longest <= 3 ? 0.5 : longest <= 5 ? 1 : 1.5;
@@ -109,6 +115,7 @@ export function quality(segments) {
 const FUNCTIONS = new Set('sine cosine tangent secant cosecant cotangent arctangent arcsine ln log integral derivative limit sum absolute negative'.split(' '));
 const AFTER_SOMETHING = new Set('squared cubed raised power prime factorial sub over plus minus times equals divided'.split(' '));
 const MATH_WORD = /^([a-z]|\d+(\.\d+)?|pi|theta|rho|mu|phi|sigma|lambda|delta|epsilon|alpha|beta|gamma|omega|tau|squared|cubed|sine|cosine|tangent|secant|ln|log|root|infinity|zero|one|two|three|four|five|six|seven|eight|nine|ten)$/i;
+const GREEK_WORD = /^(theta|rho|mu|phi|sigma|lambda|delta|epsilon|alpha|beta|gamma|omega|tau)$/i;
 function fits(word, spoken, latex) {
   const i = spoken.findIndex((w) => w.toLowerCase() === word);
   if (i < 0 || spoken.length < 3) return false;
@@ -120,6 +127,13 @@ function fits(word, spoken, latex) {
   if (FUNCTIONS.has(word)) return m(after) || (/^(of|squared|cubed|from|as)$/i.test(after) && !!after2);
   if (AFTER_SOMETHING.has(word)) return m(before) && (word === 'squared' || word === 'cubed' || word === 'prime' || word === 'factorial' || !!after);
   const toThe = /^the$/i.test(before) && /^to$/i.test(spoken[i - 2] || '');
+  // "for all epsilon greater than 0", "there exists a delta bigger than zero", "cosine theta" at the end
+  if (GREEK_WORD.test(word)) {
+    const rel = /^(greater|less|bigger|smaller|larger|is|equals|goes|approaches|tends|at|not)$/i.test(after) && !!after2;
+    const lead = i === 0 || /^(all|every|any|each|some|exists|exist|a|an|is|given|sine|cosine|tangent|secant|cos|sin|tan|i|of|times)$/i.test(before) || m(before);
+    if (rel && lead) return true;
+    if (i === spoken.length - 1 && /^(sine|cosine|tangent|secant|cos|sin|tan|i)$/i.test(before)) return true;
+  }
   return (m(before) || toThe || /^(of|times|plus|minus|over|equals|to|root)$/i.test(before)) && (i === spoken.length - 1 || m(after) || (toThe && /^power$/i.test(after)) || /^(squared|cubed|over|plus|minus|times|equals|sub|to|prime)$/i.test(after))
     || (i === 0 && /^(squared|cubed|over|plus|minus|times|equals|sub|prime)$/i.test(after));
 }
@@ -144,18 +158,21 @@ export function hearWithContext(text, { convert, contextText = '', maxTries = 40
     // words left outside formulas ("x rays to the n") and odd words inside
     // them ("1 over ate", "mew equals 5"). Runs of 2-3 words too ("in a girl").
     const lineWords = wordsOf(current);
-    const odd = (w) => /^[a-z]{3,}$/i.test(w) && !KEEP.has(w.toLowerCase()) && !KNOWN.has(w.toLowerCase());
+    // chemical formulas as Chrome writes them ("NaOH", "HCl", "KMnO") are not misheard words
+    const odd = (w) => /^[a-z]{3,}$/i.test(w) && !KEEP.has(w.toLowerCase()) && !KNOWN.has(w.toLowerCase()) && !/^(?:[A-Z][a-z]?){2,}$/.test(w);
     const suspects = [];
     lineWords.forEach((w, i) => {
-      if (odd(w)) suspects.push(w);
+      // "the line y equals m x plus b", "the tangent line": the noun, not ln.
+      const nounLine = (k) => /^lines?$/i.test(lineWords[k] || '') && /^(the|a|this|that|tangent|straight|secant|normal|number|horizontal|vertical|each|every|same|dotted|red|blue)$/i.test(lineWords[k - 1] || '');
+      if (odd(w) && !nounLine(i)) suspects.push(w);
       for (const n of [2, 3]) {
         const run = lineWords.slice(i, i + n);
-        if (run.length === n && run.some(odd) && run.every((x) => /^[a-z]+$/i.test(x) && !KNOWN.has(x.toLowerCase())) && run.join('').length <= 12) suspects.push(run.join(' '));
+        if (run.length === n && !run.some((_, j) => nounLine(i + j)) && run.some(odd) && run.every((x) => /^[a-z]+$/i.test(x) && !KNOWN.has(x.toLowerCase())) && run.join('').length <= 12) suspects.push(run.join(' '));
       }
     });
     // Little words that sound like numbers, right after "over", "to the", "times" ...: "pi over to".
     lineWords.forEach((w, i) => {
-      if (NUMBER_SOUNDS[w.toLowerCase()] && /^(over|the|times|plus|minus|equals|by)$/i.test(lineWords[i - 1] || '')) suspects.push(`#${i}`);
+      if (NUMBER_SOUNDS[w.toLowerCase()] && /^(over|the|times|plus|minus|equals|by|of)$/i.test(lineWords[i - 1] || '') && !(/^of$/i.test(lineWords[i - 1]) && /^(to|for)$/i.test(w))) suspects.push(`#${i}`);
     });
     let best = null;
     for (const heard of [...new Set(suspects)]) {
@@ -170,12 +187,16 @@ export function hearWithContext(text, { convert, contextText = '', maxTries = 40
         const tryText = lineWords.map((w, k) => (k === i ? num : w)).join(' ');
         const trySegs = convert(tryText), q = quality(trySegs);
         const home = trySegs.find((s) => s.type === 'math' && new RegExp(`(^|\\s)${num}(\\s|$)`).test(String(s.spoken || '')));
-        if (home && fits(num, wordsOf(home.spoken), home.latex) && q.pieces <= Math.max(1, base.pieces) && q.score > base.score && (!best || q.score - base.score > best.gain)) {
-          best = { gain: q.score - base.score, heard: lineWords[i], cand: { word: num, dist: 0 }, tryText, trySegs, q };
+        if (home && fits(num, wordsOf(home.spoken), home.latex) && q.pieces <= Math.max(1, base.pieces) && q.score > base.score && (!best || q.score - base.score + 1 > best.gain)) {
+          // A digit that sounds exactly like the word beats a Greek letter that nearly does ("all over too" is 2, not tau).
+          best = { gain: q.score - base.score + 1, heard: lineWords[i], cand: { word: num, dist: 0 }, tryText, trySegs, q };
         }
         continue;
       }
-      for (const cand of soundAlikes(heard.replace(/\s+/g, ''))) {
+      // "decks" is dx only where calculus is being said; elsewhere it is the letter.
+      const calculus = /\b(integral|integrate|antiderivative|derivative|differential|d[xyt])\b/i.test(`${current} ${contextText}`) && !/respect to\s+\S+\s*$/i.test(current.slice(0, current.toLowerCase().indexOf(heard.toLowerCase()) + heard.length));
+      const cands = soundAlikes(heard.replace(/\s+/g, '')).map((c) => (/^d[xyt]$/.test(c.word) && !calculus ? { word: c.word[1], dist: c.dist } : c));
+      for (const cand of cands) {
         if (++tries > maxTries) break;
         const re = new RegExp(`(^|\\s)${heard.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`, 'i');
         if (!re.test(current)) continue;

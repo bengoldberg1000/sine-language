@@ -41,6 +41,30 @@ export function decideText(text, { contextText = '', contextSegments = [] } = {}
   t = t.replace(/\b(got|have|has|had|get|gets|do|does|did|doing|with|need|needs|want|use|uses|using|call|called|just|was|it['\u2019]s|its|there['\u2019]s|theres|here['\u2019]s|that['\u2019]s|like|as|for|make|makes|take|takes|pick|choose|still|then|now)\s+a\s+(?=(?:[ac-z]|dy|dx|du|dt|dz|zqusub\w*)\b(?!\s*(?:b|c)\b))/g, '$1 zqarticlea ');
   // Letters heard as words right after "with respect to": "with respect to why".
   t = t.replace(/\b(respect to|in terms of)\s+(ex|why|zee|zed|tea|you)\b/gi, (m, a, w) => `${a} ${{ ex: 'x', why: 'y', zee: 'z', zed: 'z', tea: 't', you: 'u' }[w.toLowerCase()]}`);
+  // "a product of linear factors lambda minus 2 lambda minus 3", "factors as x minus 2
+  // x minus 3": each factor starts again at the same letter, and the board writes
+  // (x - 2)(x - 3). Only right after a factoring cue.
+  t = t.replace(/\b(product of (?:the |two |three |linear |its )*factors|factors? (?:as|into|to|are)|factor(?:ed|s|izes?)? (?:it |this |that )?(?:as|into|to)|factored form(?: is)?|factorization(?: is)?)\s+((?:[a-zA-Z]|lambda|theta|alpha|beta|mu|omega))\s+(plus|minus)\s+(\w+)((?:\s+(?:times\s+)?\2\s+(?:plus|minus)\s+\w+)+)(?!\s+(?:squared|cubed|to the|over|times|x\b))/gi, (m, cue, v, op, n, rest) => {
+    const factors = [`${v} ${op} ${n}`, ...[...rest.matchAll(new RegExp(`(?:times\\s+)?(${v}\\s+(?:plus|minus)\\s+\\w+)`, 'gi'))].map((x) => x[1])];
+    if (factors.some((f) => !/\s(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|[a-zA-Z])$/.test(f))) return m;
+    return `${cue} ${factors.map((f) => `open paren ${f} close paren`).join(' ')}`;
+  });
+  // "c must be equal to minus 2a minus b", "x has to equal 4", "x is now equal to 5",
+  // "a is exactly equal to b plus 1": the board writes "=". Only right after a letter,
+  // a number or the end of a term, so "this is just equal to" stays talk.
+  {
+    const TERM = "(?:[a-zA-Z]|\\d+(?:\\.\\d+)?|squared|cubed|prime|theta|lambda|alpha|beta|gamma|delta|epsilon|sigma|omega|phi|mu|pi|naught|zero|one|two|three)";
+    const MODAL = "(?:must|has to|have to|had to|should|would|will|is going to|are going to|needs to|need to|ends up being|ended up being|turns out to be|turned out to be)";
+    const ADVERB = "(?:now|just|exactly|always|then|simply|also|still|actually|really|precisely|therefore|thus|indeed|of course|in fact)";
+    t = t.replace(new RegExp(`\\b(${TERM})\\s+(?:${MODAL}\\s+(?:be\\s+)?(?:${ADVERB}\\s+)?(?:equal to|equals|equal)|(?:is|are|was)\\s+${ADVERB}\\s+(?:equal to|equals|equal)|(?:${MODAL})\\s+be\\s+the same as)\\b(?=\\s+(?!to each\\b|each other\\b|to one another\\b|in\\b|so\\b|and\\b|because\\b)\\S)`, 'g'), '$1 equals');
+    // "x is going to be positive", "n has to be negative": x > 0 like "x is positive"
+    // (the converter alone dropped the words).
+    t = t.replace(new RegExp(`\\b(${TERM})\\s+(?:${MODAL}\\s+be|will be|would be|is always|is still|is now|stays|remains)\\s+(positive|negative|non-?negative|non-?zero)\\b`, 'g'), '$1 is $2');
+    // "x turns out to be 3", "y is going to be 2x", "u works out to negative 4": also "=",
+    // but only when a number comes next ("x is going to be positive" stays talk).
+    t = t.replace(new RegExp(`\\b(${TERM})\\s+(?:turns out to be|turned out to be|comes out to be|comes out to|came out to be|works out to be|works out to|ends up being|ended up being|is going to be|will be|would be|is given by|is just|is simply)\\s+(?=(?:negative |minus )?(?:\\d|zero\\b|one\\b|two\\b|three\\b|four\\b|five\\b|six\\b|seven\\b|eight\\b|nine\\b|ten\\b|pi\\b|half\\b))(?!(?:one|two|three|\\d+) of\\b|(?:one|1) more\\b|(?:one|1)\\s+(?:way|thing|step|case|point|side)\\b|\\S+ times as\\b)`, 'g'), '$1 equals ');
+    t = t.replace(new RegExp(`\\b(${TERM})\\s+(?:can ?not|can['\u2019]t|does not|doesn['\u2019]t|will not|won['\u2019]t|should not|shouldn['\u2019]t|must not|is never|is not allowed to)\\s+(?:be\\s+)?(?:equal to|equals|equal)\\b`, 'g'), '$1 is not equal to');
+  }
   // "Ellen" heard for "ln" before math.
   t = t.replace(/\bellen\b(?=\s+(?:of|absolute|[a-z]\b|\d|x|y))/gi, 'ln');
   // "an intractable integral to one that ...": talk, not bounds.
@@ -143,7 +167,8 @@ function rewriteBounds(text, contextText, contextSegments) {
   // "from x equals 0 to 8 and y equals cube root of x to 2", "x is between 0 and 8":
   // say them the usual way first.
   const u = t
-    .replace(new RegExp(`\\bfrom\\s+(${VAR})\\s+(?:equals|equal to|is)\\s+`, 'gi'), '$1 from ')
+    // (not "the integral from x equals 1 to x equals 3": said in full, the converter reads it)
+    .replace(new RegExp(`\\bfrom\\s+(${VAR})\\s+(?:equals|equal to|is)\\s+(?!\\S+(?:\\s+\\S+){0,3}?\\s+to\\s+\\1\\s+(?:equals|equal to|is)\\b)`, 'gi'), '$1 from ')
     .replace(new RegExp(`\\band\\s+(${VAR})\\s+(?:equals|equal to|is)\\s+(?=(?:(?!\\band\\b).)+?\\s(?:to|up to)\\s)`, 'gi'), 'and $1 from ')
     .replace(new RegExp(`\\b(${VAR})\\s+(?:is\\s+|are\\s+|lies\\s+|goes\\s+|runs\\s+)?between\\s+${BOUND}\\s+and\\s+${BOUND}(?=\\s*(?:,|\\band\\b|\\bthen\\b|\\bof\\b|$))`, 'gi'), '$1 from $2 to $3');
   // Bounds given one at a time: "the lower bound for x is 0, the upper bound is
@@ -178,6 +203,9 @@ function rewriteBounds(text, contextText, contextSegments) {
     if (/\b(sum|series|sigma)\b/i.test(u.slice(0, group[0].index)) && !/\bintegra/i.test(u.slice(0, group[0].index))) continue;
     const start = group[0].index, end = group[group.length - 1].index + group[group.length - 1][0].length;
     let before = u.slice(0, start), rest = u.slice(end);
+    // The speaker goes on to say the integral in full ("... then the integral from x equals 1
+    // to x equals 3 ..."): the ranges were talk leading up to it, and the said one is shown.
+    if (/\bintegral\s+(?:from|of)\b/i.test(rest) && !/^\s*,?\s*(?:of|for)\b/i.test(rest)) continue;
     let integrand = '', diffOrder = lastDifferentialOrder(contextText);
     const of = rest.match(/^\s*,?\s*(?:of|for)\s+(.+?)(?=\s+(?:and then|so|which|where|we|i)\b|$)/i);
     const said = before.match(INTEGRAL_PHRASE);
@@ -205,7 +233,7 @@ function rewriteBounds(text, contextText, contextSegments) {
     before = before.replace(/\b(the\s+)?(double\s+|triple\s+|iterated\s+)?integral\s+(over\s+|where\s+|with\s+|as\s+|from\s+)?$/i, '')
       .replace(/\b(integrate|integrating)\s+(over\s+)?$/i, '').replace(/\b(where|for|with|so|and)\s*$/i, '');
     const phrase = `${ordered.map((r) => `the integral from ${r.lo} to ${r.hi}`).join(' of ')} of ${integrand ? `${integrand} ` : ''}${diffs}`;
-    return `${before} ${phrase}${rest}`.replace(/\s+/g, ' ').trim();
+    return `${before} ${phrase} ${rest}`.replace(/\s+/g, ' ').trim();
   }
   return t;
 }

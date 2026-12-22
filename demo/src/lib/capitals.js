@@ -22,6 +22,8 @@
 // asked for is never lowered. Letters in subscripts, exponents, \text{} and
 // differentials (the x in dx) are left alone.
 
+import { knownPhysics } from './physics-formulas.js';
+
 // ---------- what the speaker says ----------
 
 const UPPER_CUE = /\b(capital|big|uppercase|upper case)\s+([a-z])\b/gi;
@@ -285,6 +287,10 @@ const ONE_LETTER_ELEMENTS = new Set(['h', 'b', 'c', 'n', 'o', 'f', 'p', 's', 'k'
 
 // "h_{2}o" -> "H_{2}O", "nacl" -> "NaCl". Returns null when it isn't a formula.
 export function chemFormula(latex, { chem = false } = {}) {
+  // Already written with element capitals ("CuSO_4", "NaCl"; chemistry.js in the grammar): keep it.
+  const cased = String(latex).trim().split(/\s*(?:\+|\\to|\\rightarrow|\\rightleftharpoons|\\leftrightarrow)\s*/);
+  if (cased.every((p) => /^\d*(?:[A-Z][a-z]?(?:_\{?\d+\}?)?)+$/.test(p) && [...p.matchAll(/[A-Z][a-z]?/g)].every((e) => SCI_CHEM_ELEMENTS.has(e[0])))
+    && /[A-Z][a-z]/.test(latex) && cased.some((p) => [...p.matchAll(/[A-Z][a-z]?/g)].length >= 2)) return String(latex).trim();
   // The grammar may already have capitalized part of it ("mgCl_{2}"): read it all lowercase.
   const s = /^[A-Za-z0-9_{}+\s\\]+$/.test(String(latex)) && !/\\(?!to\b|rightarrow|rightleftharpoons|leftrightarrow)/.test(String(latex)) ? String(latex).trim().replace(/[A-Z]/g, (c) => c.toLowerCase()) : String(latex).trim();
   // species separated by + and arrows, each an optional coefficient then element letters with number subscripts
@@ -345,6 +351,8 @@ function sciRule(l, k, toks, S, s) {
       return false;
     }
     case 'k': {
+      // rate constants k_1, k_2, k_{-1} stay small next to an activation energy or a rate (chemistry kinetics)
+      if (digitSub && has(/e_\{?a\}?|\\text\{rate\}|k_\{-1\}|^k_\{?\d\}?\s*\[/i)) return false;
       if (afterDelta || digitSub) return true;
       if (nbR('e') || has(/(^|[^a-z])k=\\frac\{1\}\{2\}mv/)) return true;
       if (S.has('u') && has(/k[+-]u|u[+-]k|[+=]k(_\{?\d\}?)?$/)) return true;
@@ -633,7 +641,8 @@ export function capitalContext(text, pastTexts = [], pastLatex = []) {
   const subject = {};
   for (const [k, list] of Object.entries(SUBJECT_WORDS)) subject[k] = wordScore(text, list) + 0.75 * wordScore(past, list);
   for (const lx of pastLatex) { const f = formulaSignals(lx); for (const k of Object.keys(f)) subject[k] += 0.5 * Math.min(2, f[k]); }
-  return { named, said, lower, subject, sampleSpace: /\bsample space\b/i.test(all) };
+  const chem = /\b(water|reactions?|calorimet\w*|moles?|molar|solutions?|grams?|beaker|aqueous|enthalpy|reactants?|products?|ice|melting|boiling|chemistry|chemical)\b/i.test(all);
+  return { named, said, lower, subject, chem, sampleSpace: /\bsample space\b/i.test(all) };
 }
 
 function decide(latex, ctx, lineSignals) {
@@ -644,6 +653,11 @@ function decide(latex, ctx, lineSignals) {
   const on = (k) => score[k] >= 2;
   const chem = chemFormula(s, { chem: ctx.subject.sci >= 2 });
   if (chem) return chem;
+  // A standard physics formula (Q = CV, \tau = I\alpha): the board's capitals (physics-formulas.js),
+  // unless the speaker named a letter's case themselves ("little m", "capital T").
+  const phys = knownPhysics(s, { chem: ctx.chem });
+  if (phys && ![...(phys.replace(/\\[a-zA-Z]+/g, '').match(/[A-Za-z]/g) || [])].some((c) => ctx.lower.has(c.toLowerCase()) || ctx.said.has(c.toLowerCase())
+    || ctx.named.get(c.toLowerCase()) === (c === c.toUpperCase() ? 'L' : 'U'))) return phys;
   let out = s;
   const laOn = on('la') && score.la >= score.sci && score.la >= score.prob;
   let la = laOn ? linearAlgebraCapitals(s) : s;
@@ -738,6 +752,11 @@ function decide(latex, ctx, lineSignals) {
 const VC_TALK = /\b(vector fields?|flux|curl|divergence|line integrals?|surface integrals?|green'?s|stokes'?s?|conservative|gradient field|work done|normal vector|closed curve|path independent)\b/i;
 const VC_OWN = /\\nabla|\\operatorname\{(div|curl)\}|\\oint|\\iint|\\iiint|\\int_c\b|\\cdot\s*d\s?r\b|\\hat\{n\}/;
 export function vectorCalculusCapitals(latex, talk = '') {
+  // "the integral over R of ... dx dy" (or dA): one integral sign said, a region
+  // under it and an area element after it: the board writes a double integral.
+  latex = String(latex).replace(/\\int_([rds])(?![a-zA-Z^{])((?:(?!\\o?i*nt)[^=])*?\\,\s*(?:d[xyz]\s*\\,\s*d[xyz]|d\s?a|d\s?r\s*\\,\s*d\\theta)(?![a-zA-Z]))/gi, '\\iint_$1$2');
+  // A surface S under one integral sign with dS after it: a surface integral.
+  latex = latex.replace(/\\int_s(?![a-zA-Z^{])((?:(?!\\o?i*nt)[^=])*?(?:\\,|\\cdot)\s*d\s?s(?![a-zA-Z]))/gi, '\\iint_s$1');
   // "m dx + n dy" and "f = xi + yj" are vector calculus on their own.
   const form = /(^|[^a-zA-Z\\_^{])[mp]\s*\\,\s*d\s?x\s*[+\-]\s*[nq]\s*\\,\s*d\s?y\b/.test(latex) || /^\s*f\s*=\s*-?[^=,]*?[a-z0-9})]i\s*[+\-][^=,]*?[a-z0-9})]?j\b/.test(latex);
   const own = VC_OWN.test(latex) || form;
@@ -797,7 +816,40 @@ export function boldVectors(latex, talk = '') {
   return t;
 }
 
-export function applyCapitals(segments, text, { pastTexts = [], pastLatex = [], memo = null } = {}) {
+// Limit definitions (Ben's class, 18 Dec 2026: "we want an M such that f of M is within
+// 0.1 units of 3", "for every positive number M there is a corresponding N such that"):
+// the bound is a capital M (and N) on the board. Needs limit talk nearby AND a
+// definition cue in the letter's own sentence; once M is on screen it stays capital
+// while the limit talk goes on. A letter inside a product (y = mx + b) is left alone.
+const LIMIT_TALK = /\b(limits?|epsilon|infinity|approach(?:es|ing)?|within)\b/i;
+const SEQUENCE_TALK = /\b(sequences?|series|terms?|a sub n|nth|partial sums?)\b/i;
+const boundCue = (l) => new RegExp(`\\b(?:an?|every|any|some|each|number|choice of|corresponding|let|find|pick|choose)\\s+(?:(?:positive|real|big|large|whole|natural)\\s+)?(?:number\\s+)?${l}\\b[^.?!]{0,60}\\b(?:such that|so that|there (?:is|exists)|corresponding)\\b|\\b(?:such that|so that|for (?:every|any|each|all)|there (?:is|exists)|corresponding|choice of|given an?|we want an?|find an?)\\b[^.?!]{0,40}\\b${l}\\b`, 'i');
+const lone = (L) => new RegExp(`(?<![a-zA-Z\\\\])(?<![\\^_]\\{)${L}(?![a-zA-Z_^{(])`);
+export function boundCapitals(latex, text = '', pastTexts = [], pastLatex = [], shownBefore = [], bound = null) {
+  if (!/(?<![a-zA-Z\\])[mn](?![a-zA-Z])/.test(latex)) return latex;
+  const talk = `${pastTexts.join(' ')} ${text}`;
+  const limitTalk = LIMIT_TALK.test(talk);
+  let out = latex;
+  for (const l of ['m', 'n']) {
+    if (l === 'n' && SEQUENCE_TALK.test(talk)) continue;
+    const L = l.toUpperCase();
+    // Already written as a capital earlier in this lecture: it stays one.
+    const shown = [...pastLatex, ...shownBefore].some((x) => lone(L).test(x));
+    // `bound`: letters this stretch of the lecture has settled as capitals, also by LATER lines
+    // (the pipeline goes back over earlier lines with it).
+    const settled = Boolean(bound && bound.has(L));
+    const strong = new RegExp(`\\ban?\\s+${l}\\s*,?\\s+(?:such that|so that)\\b`, 'i').test(text);
+    // "given epsilon greater than 0 we pick M": the bound chosen for an epsilon.
+    const forEpsilon = new RegExp(`\\bepsilon\\b[^.?!]{0,60}\\b(?:pick|choose|find|need|want|get)\\s+(?:an?\\s+)?${l}\\b`, 'i').test(text);
+    const cue = strong || forEpsilon || (limitTalk && boundCue(l).test(text));
+    if (!(shown || settled || cue)) continue;
+    if (cue && bound && lone(l).test(out)) bound.add(L);
+    out = out.replace(new RegExp(lone(l).source, 'g'), L);
+  }
+  return out;
+}
+
+export function applyCapitals(segments, text, { pastTexts = [], pastLatex = [], memo = null, shownBefore = [], bound = null } = {}) {
   const ctx = capitalContext(text, pastTexts, pastLatex);
   ctx.memo = memo || new Map();
   ctx.memoNext = new Map(); // what this version shows; kept for the next version
@@ -807,12 +859,14 @@ export function applyCapitals(segments, text, { pastTexts = [], pastLatex = [], 
   const lineSig = { la: 0, sci: 0, prob: 0, set: 0, geo: 0 };
   for (const m of maths) { const f = formulaSignals(m.latex); for (const k of Object.keys(f)) lineSig[k] += Math.min(2, f[k]); }
   const vcTalk = `${pastTexts.slice(-3).join(' ')} ${text}`;
+  const shownHere = [];
   const out = segments.map((x) => {
     if (x.type !== 'math') return x;
     const own = formulaSignals(x.latex);
     const others = {};
     for (const k of Object.keys(lineSig)) others[k] = lineSig[k] - Math.min(2, own[k]);
-    const latex = vectorCalculusCapitals(decide(x.latex, ctx, others), vcTalk);
+    const latex = boundCapitals(vectorCalculusCapitals(decide(x.latex, ctx, others), vcTalk), text, pastTexts, [...pastLatex, ...shownHere], shownBefore, bound);
+    shownHere.push(latex);
     return latex === x.latex ? x : { ...x, latex };
   });
   if (memo) for (const [l, d] of ctx.memoNext) if (!memo.has(l)) memo.set(l, d);

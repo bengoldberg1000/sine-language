@@ -36,9 +36,11 @@ const OP = new Set('plus minus times'.split(' '));
 const POW = new Set('squared cubed'.split(' '));
 const REL = new Set('equals equal'.split(' '));
 const GREEK = new Set('pi theta phi rho mu sigma lambda alpha beta gamma delta epsilon omega tau'.split(' '));
-const NUMWORD = new Set('zero one two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty hundred half third'.split(' '));
+const NUMWORD = new Set('zero one two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty hundred half third infinity'.split(' '));
+const SMALL = new Set('to than or gives paren'.split(' '));
 const MATHY = new Set('of over the to from as goes approaches is by negative positive prime sub root square cube power dx dy dt du dz d integral derivative limit sum x'.split(' '));
 
+const MATHWORD = new Set('determinant det partial absolute probability gcd lcm quantity parenthesis paren logarithm natural raised equals transpose inverse factorial choose given bar hat dot cross gradient divergence curl mean variance matrix vector'.split(' '));
 const clean = (w) => w.toLowerCase().replace(/^[^a-z0-9’'+\-.]+|[^a-z0-9’']+$/g, '');
 const isNum = (w) => /^-?\d+(\.\d+)?$/.test(w) || NUMWORD.has(w);
 const isLetter = (w) => /^[a-z]$/.test(w) && w !== 'a' && w !== 'i';
@@ -86,7 +88,14 @@ export function applySelfCorrections(text) {
       while (r < words.length && FILLER.test(lower[r])) r++;
       if (r >= words.length) continue;
       const first = lower[r];
-      if (!mathy(first) || first === 'the' || first === 'to' || first === 'as' && !mathy(lower[r + 1] || '')) continue;
+      const next = lower[r + 1] || '';
+      // The repair may start over at a small word said just before the cue ("is equal to 50, no wait, to 49",
+      // "greater than 1, sorry, than 0", "plus or plus, I mean, or minus", "gives 21, I mean, gives 20").
+      let bb = i - 1; while (bb >= 0 && FILLER.test(lower[bb])) bb--;
+      const small = SMALL.has(first) && (mathy(next) || next === 'a') && lower.slice(Math.max(0, bb - 3), bb + 1).includes(first);
+      // "a" and "i" are letters when an operator follows ("a plus, I mean, a minus b").
+      const letterAI = (first === 'a' || first === 'i') && (OP.has(next) || POW.has(next) || REL.has(next) || FN.has(next) || next === 'over' || next === 'sub' || next === 'to');
+      if (!small && !letterAI && (!mathy(first) || first === 'the' || first === 'to' || first === 'as' && !mathy(next))) continue;
       // "x squared, sorry, x cubed": what came before the cue must be math too.
       let b = i - 1;
       while (b >= 0 && FILLER.test(lower[b])) b--;
@@ -97,10 +106,13 @@ export function applySelfCorrections(text) {
       // never across a sentence end.
       let from = -1;
       const k = kind(first);
-      for (let j = b; j >= Math.max(0, b - 7); j--) {
+      // A power, an operator or a function name said right after one of its own kind replaces it
+      // ("y cubed, I mean, squared", "b squared plus, sorry, minus 4ac"): look no further back.
+      if ((k === 'pow' || k === 'op') && kind(lower[b]) === k) from = b;
+      for (let j = b; from < 0 && j >= Math.max(0, b - 7); j--) {
         if (/[.?!]$/.test(words[j]) && j !== b) break;
-        if (!mathy(lower[j])) break;
         if (lower[j] === first) { from = j; break; }
+        if (!mathy(lower[j]) && !SMALL.has(lower[j]) && lower[j] !== 'a' && lower[j] !== 'i') break;
       }
       if (from < 0 && k && (!WEAK.has(cue) || ((k === 'op' || k === 'fn' || k === 'pow') && cue !== 'no'))) {
         // Same kind of word: a number for a number, cosine for sine, plus for minus.
@@ -137,7 +149,13 @@ export function applySelfCorrections(text) {
         for (let q = 0; q < n; q++) if (lower[i + q] !== lower[j + q] || !lower[i + q]) { same = false; break; }
         if (!same) continue;
         const span = lower.slice(i, i + n);
-        if (!span.some((w) => (isTerm(w) && !isNum(w)) || FN.has(w)) || OP.has(span[0]) || span[0] === 'over') continue;
+        // After a spoken "uh" the same words again are a restart whenever they are math words at all
+        // ("7 to the uh 7 to the", "the determinant of uh the determinant of", "dy dx uh dy dx").
+        const spokenGap = j > i + n;
+        const mathWord = (w) => mathy(w) || MATHWORD.has(w) || /^d[a-z]$/.test(w) || /^[a-z]$/.test(w);
+        if (!(spokenGap && span.some(mathWord) && span.filter((w) => mathWord(w) || w === 'value' || w === 'a').length >= n - 1)
+          && !span.some((w) => (isTerm(w) && !isNum(w)) || FN.has(w))) continue;
+        if (OP.has(span[0]) || span[0] === 'over') continue;
         const endsOnRel = REL.has(span[n - 1]) || span[n - 1] === 'is';
         if (!gap && !endsOnRel) continue;
         corrections.push({ dropped: words.slice(i, j).join(' '), cue: '' });

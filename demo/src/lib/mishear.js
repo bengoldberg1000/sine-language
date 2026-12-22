@@ -44,8 +44,12 @@ const KNOWN = {
   allen: 'ln', ellen: 'ln', elan: 'ln', long: 'log',
   end: 'n', in: 'n', an: 'n', cue: 'q', pea: 'p', gee: 'g', age: 'h', each: 'h', zee: 'z', our: 'r', tee: 't', axe: 'x',
   crime: 'prime',
+  // Everyday words that are a letter's name, a digit or "naught" (19 Dec 2026: these
+  // were being read as the nearest Greek letter: key = chi, hero = rho, too = tau, thought = theta).
+  key: 'k', hero: '0', toe: '2', too: '2', thought: 'naught', decks: 'dx',
 };
 
+const CALCULUS_WORD = /^(integral|integrals|integrate|antiderivative|derivative|differential|d[xyutz]|d)$/;
 const OPS = new Set(['plus', 'minus', 'times', 'over', 'equals', 'equal', 'is', 'divided', '+', '-', '=', '/', '*']);
 const STRONG_OPS = new Set(['plus', 'minus', 'times', 'over', 'equals', 'divided', '+', '-', '=', '/', '*']);
 const FN_WORDS = new Set([...FN, 'sin', 'tan', 'sec', 'csc', 'cot', 'arc', 'natural']);
@@ -101,8 +105,25 @@ const VOCAB = [...FN, ...POST, ...GREEK, 'raised', 'root'].filter((v) => v !== '
 // Everyday words that are never a misheard math word by sound alone.
 const COMMON = new Set(('the of to and a in is it you that he was for on are with as i his they be at one have this from or had by not but what all were we when your can said there use an each which she do how their if will up other about out many then them these so some her would make like him into time has look two more write go see no way could my than first been call who its now find long down day did get come made may part let say here just where most know take put does only think also back after very good much before right too any same tell want well even such because turn why ask went need try kind off again still should around another show work three small set end must big high'
   + ' really something going okay ok yes yeah got lets let\'s thats that\'s its it\'s were we\'re dont don\'t youre you\'re im i\'m theres there\'s over plus minus times equals equal divided negative positive point half zero derivative integral limit function number answer problem example question power term terms side sides both').split(' '));
+const CHEM_KEEP = new Set('poh pka pkb pkw sys surr univ rxn rev cathode anode naught nought cell rate molar aqueous hydronium hydroxide ion ions'.split(' '));
+// First names a recognizer writes for a slurred word ("x alice 1" was "x plus 1"): never a Greek letter by sound.
+const NAMES = new Set('alice alex alan beth betty gary pierre phil phyllis ross rhoda tao tom emma'.split(' '));
+function inFormula(convert, words, i, letter) {
+  const mark = [...words.slice(0, i), letter, ...words.slice(i + 1)];
+  let at = 0;
+  for (const seg of convert(mark.join(' '))) {
+    const sp = String(seg.type === 'math' ? seg.spoken || '' : seg.text || '').trim().split(/\s+/).filter(Boolean);
+    if (i < at + sp.length) return seg.type === 'math' && sp.length >= 3 && /[=+\-^_<>(]|\\(frac|le|ge|sum|int|lim|sqrt|cdot|equiv|in|mid|binom|partial|to)\b/.test(seg.latex || '');
+    at += sp.length;
+  }
+  return false;
+}
+function letterBySound(w) {
+  const m = /^([bcdgptvz])ee$/.exec(w) || /^([jk])ay$/.exec(w) || /^e([lmnsx])\1?$/.exec(w);
+  return m ? m[1] : w === 'eh' ? 'a' : null;
+}
 function soundsLike(word) {
-  if (word.length < 3 || COMMON.has(word) || /\d/.test(word)) return [];
+  if (word.length < 3 || COMMON.has(word) || NAMES.has(word) || /\d/.test(word)) return [];
   const key = soundKey(word);
   const out = [];
   for (const [v, vk] of VOCAB) {
@@ -123,7 +144,8 @@ function reading(segments, text) {
   for (const s of segments) {
     if (s.type === 'math') { formulas++; latex += ` ${s.latex || ''}`; } else words += (String(s.text || '').match(/[A-Za-z0-9']+/g) || []).length;
   }
-  const bare = latex.replace(/\\(text|mathrm|operatorname)\{[^}]*\}/g, ' ').replace(/\\[a-zA-Z]+/g, ' ').toLowerCase();
+  // physics word subscripts (F_{net}, R_{eq}, I_{enc}: src/converters/physics.js) are written that way on purpose
+  const bare = latex.replace(/\\(text|mathrm|operatorname)\{[^}]*\}/g, ' ').replace(/_\{(net|avg|enc|eq|rms|esc|max|min|cm|beat|out|in)\}/g, ' ').replace(/\\[a-zA-Z]+/g, ' ').toLowerCase();
   size = (bare.match(/[a-z0-9]/g) || []).length + (latex.match(/\\[a-zA-Z]+/g) || []).length;
   for (const w of new Set(String(text).toLowerCase().match(/[a-z]{3,}/g) || [])) if (bare.includes(w)) words++;
   return { words, formulas, size };
@@ -149,6 +171,8 @@ export function repairMisheard(text, convert) {
     .replace(/\bdydx\b/gi, 'dy dx').replace(/\bdie (?=dx\b)/gi, 'dy ').replace(/\b(eats|eat to|e 2) the (?=(?:negative )?(?:\d*[a-z]|\d+)\b)/gi, 'e to the ')
     .replace(/\b([a-z]|\d+) 2 the (?=(?:negative )?(?:[a-z]|\d+(?:st|nd|rd|th)?)\b)/gi, '$1 to the ').replace(/\bl n (?=(?:of )?(?:\d*[a-z]|\d+)\b)/gi, 'ln ')
     .replace(/\b(square|cube) route\b/gi, '$1 root');
+  // "from 0 do 1": bounds, "to" heard as "do".
+  t = t.replace(/\b(from (?:negative |minus )?(?:\d+(?:\.\d+)?|[a-z]|pi|zero|one)) do (?=(?:negative |minus )?(?:\d|[a-z]\b|pi\b|one\b|two\b|infinity\b))/gi, '$1 to ');
   if (!convert) return t;
 
   // 2 and 3. One candidate at a time, left to right, each kept only if it passes
@@ -161,7 +185,8 @@ export function repairMisheard(text, convert) {
     const r = reading(convert(cand.join(' ')), cand.join(' '));
     const ok = (r.words < base.words && r.formulas <= base.formulas)
       || (r.words <= base.words - 2 && r.formulas <= base.formulas + 1)   // the swap pulled its neighbours into one new formula
-      || (sure && r.words <= base.words && r.formulas <= base.formulas && r.size > base.size); // the converter had silently dropped the word
+      || (sure && r.words <= base.words && r.formulas <= base.formulas && r.size > base.size) // the converter had silently dropped the word
+      || (sure === 'letter' && r.words <= base.words && r.formulas <= base.formulas && r.size < base.size); // "ex", "pe" spelled inside the formula became one letter
     if (ok) base = r;
     return ok;
   };
@@ -180,15 +205,29 @@ export function repairMisheard(text, convert) {
       continue;
     }
     if (w === 'for' && /^d[xytu]$/.test(lower[i + 1] || '') && !isTerm(lower[i - 1])) { words[i] = '4'; lower[i] = '4'; base = null; continue; }
-    const known = Object.prototype.hasOwnProperty.call(KNOWN, w) ? KNOWN[w] : null;
-    const options = known ? [known] : soundsLike(w);
+    // chemistry words and formulas as Chrome writes them ("pOH", "NaOH", "sys", "cathode") are what was said
+    if (/[A-Z]/.test(words[i].slice(1)) || CHEM_KEEP.has(w)) continue;
+    // "our p h", "our pKa": a possessive before a chemistry quantity, not the letter r
+    if (w === 'our' && /^(p|ph|pka|pkb|poh)$/i.test(words[i + 1] || '')) continue;
+    let known = Object.prototype.hasOwnProperty.call(KNOWN, w) ? KNOWN[w] : null;
+    // "3 decks minus 5": a differential only where calculus is being said; otherwise the letter.
+    if (known && /^d[xyu]$/.test(known) && w !== 'do' && w !== 'due' && !lower.some((x) => CALCULUS_WORD.test(x))) known = known[1];
+    // A letter's name written out as it sounds: consonant + "ee" (b c d g p t v z), "jay" / "kay",
+    // "e" + consonant (l m n s x; "eff" is read by the grammar), "eh" for a. Tried before the Greek sound-alikes ("h over pee" is p, not pi).
+    const named = known ? null : letterBySound(w);
+    const options = known ? [known] : named ? [named, ...soundsLike(w)] : soundsLike(w);
     for (const said of options) {
       const kind = /^[fgh]$/.test(said) && lower[i + 1] === 'of' ? 'fname' : kindOf(said);
       // Everyday small words and anything matched by sound alone need the strict gate.
       const strict = !known || COMMON.has(w);
-      if (!gate(kind, lower, i, 1, strict)) continue;
-      const cand = [...words.slice(0, i), said, ...words.slice(i + 1)];
-      if (check(cand, !strict)) { words[i] = said; lower[i] = said; break; }
+      // a spelled-out letter also fits right after a function's power ("sine squared ex")
+      // A spelled-out letter also fits wherever the converter already took the word into a formula
+      // letter by letter ("pe < 0.05", "sin^2 ex", "kayy"): the formula around it is the evidence.
+      if (!gate(kind, lower, i, 1, strict) && !(said === named && inFormula(convert, words, i, said))) continue;
+      // the same spelled-out letter said twice in a line ("the sum from kay equals 1 to n of kay") is the same letter both times
+      const again = said === named ? lower.map((x, k) => (k > i && x === w ? k : -1)).filter((k) => k > 0) : [];
+      const cand = words.map((x, k) => (k === i || again.includes(k) ? said : x));
+      if (check(cand, said === named ? 'letter' : !strict)) { for (const k of [i, ...again]) { words[k] = said; lower[k] = said; } break; }
     }
   }
   return words.join(' ');

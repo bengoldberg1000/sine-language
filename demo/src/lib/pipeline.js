@@ -9,7 +9,8 @@ import { refineSegments } from './refine.js';
 import { decideText, decideSegments, restoreDecisionWords } from './decide.js';
 import { applyDescribedSteps, echoLostPower } from './steps.js';
 import { repairMisheard } from './mishear.js';
-import { hearWithContext } from './hear.js';
+import { hearWithContext, quality as hearQuality } from './hear.js';
+import { lectureVocabulary, reviseText } from './revise.js';
 import { applyCapitals } from './capitals.js';
 import { applySelfCorrections, startsWithCorrection, endsWithCorrectionCue } from './corrections.js';
 
@@ -62,6 +63,15 @@ export function softenPunctuation(text) {
 }
 
 const UNIT_FRACTIONS = { 2: 'half', 3: 'third', 4: 'fourth' };
+const COEF_FRACTIONS = { 2: ['half', 'halves'], 3: ['third', 'thirds'], 4: ['fourth', 'fourths'], 5: ['fifth', 'fifths'], 6: ['sixth', 'sixths'], 8: ['eighth', 'eighths'], 12: ['twelfth', 'twelfths'] };
+const NUM_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+const DERIV_VAR = '(?:[a-z]|theta|phi|psi|rho|omega|alpha|beta|gamma|lambda|mu|sigma|tau)';
+const DERIV_POWER = '(?: (?:squared|cubed))?';
+const DERIVATIVE_BY = new RegExp(
+  `\\b((?:multipl\\w*|divid\\w*) (?:\\w+ ){0,2})?` +
+  `((?:d|partial|del)${DERIV_POWER}(?: ${DERIV_VAR})?) by ` +
+  `((?:d|partial|del) ${DERIV_VAR}\\b)`, 'gi');
+
 export function fixChromeText(text) {
   let t = String(text);
   // Apple's recognizer hears "with respect to x" as "with back to x" / "puts back to x".
@@ -74,10 +84,28 @@ export function fixChromeText(text) {
   t = t.replace(/(^|\s)\.(\d+)\b/g, '$10.$2');
   // Spellings of epsilon that are no English word: "Esilon", "epsalon", "subsalon".
   t = t.replace(/\b(?:e|ep|eb|ab|sub|ebb)s[aeiu]l[aou]n\b/gi, 'epsilon');
+  // A derivative said with "by": "d squared y by d x squared", "partial f by partial x",
+  // "del f by del x". The grammar reads the "over" wording, so "by" becomes "over" when it
+  // stands between a derivative's top and bottom. Not after "multiply" / "divide", where
+  // "d by d x" is arithmetic on a quantity called d.
+  t = t.replace(DERIVATIVE_BY, (m, verb, top, bottom) => {
+    if (verb) return m;
+    const partial = (w) => w.replace(/\bdel\b/gi, 'partial');
+    return `${partial(top)} over ${partial(bottom)}`;
+  });
+  // Chrome writes a spoken "times" as the sign: "F prime of C × B - a". Between letters it
+  // is read as the word, so the product is grouped the way the spoken one is ((b - a), no
+  // cross). Plain arithmetic (3 × 4), sizes (2 × 2) and talk about vectors (u × v is a cross
+  // product there) keep the sign.
+  t = t.replace(/\b(\d+) × (\d+)(?= (?:\w+ )?(?:matrix|matrices|grid|array|table|determinant|system|block)\b)/gi, '$1 by $2');
+  if (!/\b(?:cross|vectors?|curl|torque|normal)\b/i.test(t) && !/^\s*\w+ × \w+\s*$/.test(t)) t = t.replace(/(\S+) × (?=(\S+))/g, (m, a, b) => (/^\d+$/.test(a) && /^\d+$/.test(b) ? m : `${a} times `));
   // Letters run together by the recognizer: "XQ" / "x Q" = x cubed, "EVX" = e to the x,
   // "F ofX", "FX" = f of x.
   t = t.replace(/\b[xX] ?Q\b(?! (?:of|sub)\b)/g, 'x cubed').replace(/\bXq\b/g, 'x cubed').replace(/\bE[VT]X\b/g, 'e to the x');
   t = t.replace(/\bof([A-Z])\b/g, 'of $1').replace(/\b([FGH])([XT])\b/g, '$1 of $2');
+  // Letters and digits run together (physics lectures): "M1A1" = m 1 a 1, "m1g" = m 1 g, "v1x" = v 1 x.
+  // Two letter-digit pairs, or one followed by a letter; single "v0", "F1" are already read as v_0, F_1.
+  t = t.replace(/\b(?:[a-zA-Z]\d){2,}[a-zA-Z]?\b|\b[a-zA-Z]\d[a-zA-Z]\b/g, (m) => (/^[a-z]\d[a-z]$/i.test(m) && /^(mp3|mp4|h2o|co2|no2|so2|o2s|b2b|p2p|a1c|i5s|g4s)$/i.test(m) ? m : m.split('').join(' ')));
   // A stumble: "x cubed plus cubed +1" = x cubed plus 1.
   t = t.replace(/\b(plus|minus) (?:cubed|squared) (?=\+|plus\b|minus\b|\d)\+?\s*/gi, '$1 ');
   // "why goes to infinity", "the why approaches": the letter y.
@@ -91,6 +119,8 @@ export function fixChromeText(text) {
   t = t.replace(/\bco[- ]?sign\b/gi, 'cosine').replace(/\btan gent\b/gi, 'tangent').replace(/\bsee cant\b/gi, 'secant');
   // "cosx", "sinx", "secx": a function name fused with its variable.
   t = t.replace(/\b(sin|cos|tan|sec|csc|cot|ln|log)([xyzuvwtab])\b/gi, (m, f, v) => (/^(cost|cosh|sinh|tanh|login|logs|loge)$/i.test(m) ? m : `${f} ${v}`));
+  // "2/5 M R squared", "3/2 k T": a fraction written before letters is their coefficient (\frac{2}{5}MR^2), not 2 over 5MR^2
+  t = t.replace(/\b(\d)\/(\d{1,2})(?= (?:[a-zA-Z]|alpha|beta|gamma|theta|lambda|mu|rho|sigma|omega|pi|tau)\b(?! (?:over|divided)\b))/g, (m, a, b) => (COEF_FRACTIONS[b] ? `${NUM_WORDS[a]} ${COEF_FRACTIONS[b][a === '1' ? 0 : 1]}` : m));
   t = t.replace(/\b(\d+)\/(\d+)\b/g, (m, a, b) => (a === '1' && UNIT_FRACTIONS[b] ? `one ${UNIT_FRACTIONS[b]}` : `${a} over ${b}`));
   // The letter n heard as "end": "our end value is 3", "x to the end",
   // "end plus 1 over end plus 1".
@@ -101,7 +131,15 @@ export function fixChromeText(text) {
   // "dot dot" and "prime prime" are real math; keep them.
   // Single letters and digits are never stutters: "a a transpose" is AA^T and
   // "1 point 9 3 3" is 1.933. Only repeated words of 2+ characters collapse.
-  t = t.replace(/\b(\w{2,6})( \1\b)+/gi, (m, word) => (/^(dot|prime|that|had|very|long)$/i.test(word) ? m : word));
+  // Chemistry: "H 3 O plus plus O H minus" is a charge then an addition, keep both
+  // (two or more spelled letters, or an element name, right before; a species after).
+  const chemBefore = (x) => (x.match(/(?:\b[A-Za-z]\b|\b\d+\b|\s)+$/) || [''])[0].match(/\b[A-Za-z]\b/g)?.length >= 2
+    || /\b(?:sodium|potassium|lithium|silver|hydrogen|zinc|copper|iron|calcium|magnesium|aluminum|barium|lead)(?: (?:\d|one|two|three))?$/i.test(x);
+  t = t.replace(/\b(\w{2,6})( \1\b)+/gi, (m, word, rep, off, whole) => (/^(dot|prime|that|had|very|long)$/i.test(word)
+    // "mu mu zero", "kappa kappa naught": a constant times its vacuum value (permeability, permittivity)
+    || (/^(mu|epsilon|kappa)$/i.test(word) && rep && m.split(' ').length === 2 && /^ +(zero|naught|nought|not|sub (zero|0|naught)|0)\b/i.test(whole.slice(off + m.length)))
+    || (/^(plus|minus)$/i.test(word) && /^ +(?:\d+ )?[A-Za-z]/.test(whole.slice(off + m.length))
+      && (chemBefore(whole.slice(0, off).trimEnd()) || (/\b[A-Za-z]$/.test(whole.slice(0, off).trimEnd()) && /^ +(?:\d+ )?[A-Za-z] [A-Za-z]\b/.test(whole.slice(off + m.length))))) ? m : word));
   const w = t.split(/\s+/);
   for (let i = 0; i < w.length; i++) {
     const lw = w[i].toLowerCase();
@@ -111,7 +149,13 @@ export function fixChromeText(text) {
     const after = next === 'to' ? (w[i + 2] || '').toLowerCase() === 'the' : MATH_AFTER.test(next);
     // "you" is far more often the word than the letter u ("add those up and you
     // get", "if you knew"), so it needs math right after it.
-    if ((lw !== 'you' && MATH_BEFORE.test(prev)) || after) w[i] = LETTER_WORDS[lw];
+    // "e to the ex", "ex square plus why square", "from are to infinity": no English reading.
+    const power = prev === 'the' && (w[i - 2] || '').toLowerCase() === 'to' && /^([a-z]|\d+|ex|why|pi)$/i.test(w[i - 3] || '') && /^(ex|why|tea|eye|are|bee)$/.test(lw);
+    const squared = /^(square|cube)$/.test(next) && lw === 'ex';
+    const bound = lw === 'are' && prev === 'from' && next === 'to';
+    // "times are tough": an operator word that opens the sentence has nothing to multiply.
+    const opener = i === 1 && /^(times|plus|minus|over|and|of)$/.test(prev);
+    if ((lw !== 'you' && MATH_BEFORE.test(prev) && !opener) || after || power || squared || bound) w[i] = LETTER_WORDS[lw];
   }
   t = w.join(' ');
   t = t.replace(/\b(the|this|that|which|each|every|first|second|third|last|next|other|another|no|any|same) one\b(?! (half|third|thirds|fourth|fourths|fifth|sixth|seventh|eighth|ninth|tenth|quarter|over|plus|minus|times))/gi, '$1 zqwordone');
@@ -127,6 +171,7 @@ export const DEFAULT_PIPELINE_OPTIONS = {
   maxLineChars: 400,   // ...unless the line would get this long (longer lines give the converter more context)
   fillIn: true,        // fill in parts speakers skip (dx)
   decide: true,        // context decisions: formula or talk about math (decide.js)
+  revise: true,        // go back over recent lines when the lecture has said a math word clearly elsewhere (revise.js)
   hear: true,          // odd words in a line with math: try sound-alike math words, keep what completes the formula (hear.js)
   steps: true,         // show the formula a described step gives ("add one to the exponent and divide by it"), steps.js
   repairMisheard: true, // swap sound-alike words back to math when the context is math (mishear.js)
@@ -193,7 +238,10 @@ export class CaptionPipeline {
     }
     if (!this.opts.capitals) return done;
     const recent = past.slice(-6);
-    return applyCapitals(done, text, { pastTexts: recent.map((l) => l.text), pastLatex: recent.flatMap((l) => l.segments.filter((x) => x.type === 'math').map((x) => x.latex)), memo: caseMemo });
+    return applyCapitals(done, text, { pastTexts: recent.map((l) => l.text), pastLatex: recent.flatMap((l) => l.segments.filter((x) => x.type === 'math').map((x) => x.latex)), memo: caseMemo,
+      // capital M / N of a limit definition stay capital for the rest of that stretch of the lecture
+      bound: this.boundFor(before),
+      shownBefore: past.slice(-40).flatMap((l) => l.segments.filter((x) => x.type === 'math' && /[MN]/.test(x.latex)).map((x) => x.latex)) });
   }
 
   // Chrome's several guesses for one phrase: keep its first guess unless a
@@ -216,7 +264,8 @@ export class CaptionPipeline {
   hear(said, toSegments, contextText, final = true) {
     const words = said.split(/\s+/).filter(Boolean);
     const head = words.slice(0, 3).join(' ');
-    if (this.hearHead !== head || !this.hearFixes) { this.hearHead = head; this.hearFixes = new Map(); this.hearTried = new Set(); }
+    const fresh = this.hearHead !== head || !this.hearFixes;
+    if (fresh) { this.hearHead = head; this.hearFixes = new Map(); this.hearTried = new Set(); }
     this.hearCache ||= new Map();
     const start = Math.max(0, words.length - HEAR_WINDOW);
     const tail = words.slice(start).join(' ');
@@ -230,6 +279,24 @@ export class CaptionPipeline {
       this.hearCache.set(cacheKey, repairs);
     }
     if (final) for (let i = start; i < words.length; i++) this.hearFixes.delete(i);
+    // A long line that arrives whole (no tentative results before it): its earlier words were never
+    // looked at, so look at them now, a window at a time.
+    if (final && fresh && start > 0) {
+      for (let from = 0; from < start; from += HEAR_WINDOW - 4) {
+        const piece = words.slice(from, from + HEAR_WINDOW).join(' ');
+        for (const r of hearWithContext(piece, { convert: toSegments, contextText }).repairs) {
+          const f = r.from.toLowerCase().split(' ');
+          for (let i = from; i + f.length <= Math.min(words.length, from + HEAR_WINDOW); i++) {
+            if (this.hearFixes.has(i) || !f.every((w, k) => words[i + k].toLowerCase() === w)) continue;
+            // a window cut out of the middle of a line can mislead: keep the repair only if the whole line reads better with it
+            const whole = [...words.slice(0, i), r.to, ...words.slice(i + f.length)].join(' ');
+            const was = hearQuality(toSegments(said)), now = hearQuality(toSegments(whole));
+            if (now.score > was.score && now.pieces <= Math.max(1, was.pieces)) this.hearFixes.set(i, { from: f, to: r.to });
+            break;
+          }
+        }
+      }
+    }
     for (const r of repairs) {
       const from = r.from.toLowerCase().split(' ');
       for (let i = start; i + from.length <= words.length; i++) {
@@ -284,6 +351,82 @@ export class CaptionPipeline {
     return { line, isNew: true };
   }
 
+  // Capital M / N settled by a limit definition (capitals.js boundCapitals): the set for
+  // the stretch of lecture a line belongs to. A new set starts 40 lines after the last use.
+  boundFor(before) {
+    const at = before ? this.lines.indexOf(before) : this.lines.length;
+    const i = at < 0 ? this.lines.length : at;
+    if (!this.boundSets) this.boundSets = [];
+    let set = this.boundSets.find((b) => Math.abs(i - b.at) <= 40);
+    if (!set) { set = { at: i, letters: new Set() }; this.boundSets.push(set); }
+    else if (i > set.at) set.at = i;
+    return set.letters;
+  }
+
+  // Going back (src/lib/revise.js): read the recent lines again with the math
+  // words this lecture has said clearly, earlier or later. Returns the lines
+  // whose formulas changed, so the caller can redraw them. Cheap: no model.
+  revise({ last = 60 } = {}) {
+    if (!this.opts.revise || this.lines.length < 2) return [];
+    const vocab = lectureVocabulary(this.lines.map((l) => l.text));
+    const changed = [];
+    // A line is read again only when the lecture's math words changed since it was last
+    // checked (or its own text did): over a two-hour class this kept growing otherwise.
+    const sig = `${[...vocab.words.keys()].sort().join(' ')}|${[...vocab.cubed].sort().join('')}|${[...vocab.squared].sort().join('')}`;
+    for (const line of (vocab.words.size || vocab.cubed.size ? this.lines.slice(-last) : [])) {
+      if (line.revisedWith === sig && line.revisedText === line.text) continue;
+      line.revisedWith = sig; line.revisedText = line.text;
+      const convert = (t) => this.convert(t, { before: line, final: false, learned: false });
+      const out = reviseText(line.text, vocab, { convert });
+      if (!out.swaps.length) continue;
+      line.text = out.text; line.revisedText = out.text;
+      line.revised = [...(line.revised || []), ...out.swaps];
+      const segs = this.convert(line.text, { before: line, learned: false, caseMemo: line.caseMemo });
+      const key = mathOf(segs);
+      line.segments = segs;
+      if (key === line.versions[line.versions.length - 1]) continue;
+      line.versions.push(key);
+      changed.push(line);
+    }
+    // The letter's case became known later ("we pick M" after "what happens to m"):
+    // earlier lines of the same stretch are drawn again with the board's capital.
+    for (const line of this.lines.slice(-12)) {
+      if (changed.includes(line) || !/(?<![a-zA-Z\\])[mn](?![a-zA-Z])/.test(mathOf(line.segments))) continue;
+      if (!this.boundFor(line).size) continue;
+      const segs = this.convert(line.text, { before: line, learned: false, caseMemo: line.caseMemo });
+      const key = mathOf(segs);
+      if (key === line.versions[line.versions.length - 1]) continue;
+      line.segments = segs;
+      line.versions.push(key);
+      changed.push(line);
+    }
+    return changed;
+  }
+
+  // A pause right after a word that joins two things ("10 choose | 3", "P of A given | B",
+  // "a union | b"). No word list: the open line must end on a word the converter could not
+  // use, and that word must become part of a formula once the next piece's first words
+  // follow it. "that is what we are given | y equals 2 x" stays two lines, because "given"
+  // is still a plain word after joining. "a dot | b" is the one named case: alone, "a dot"
+  // reads as a letter with a dot over it, so nothing is left over to notice.
+  pausedOnOperator(o, text) {
+    const head = String(text).trim().split(/\s+/);
+    if (!/^([a-zA-Z]|\d+(\.\d+)?)$/.test(head[0]) && !MATH_NEXT.test(head[0])) return false;
+    const openText = String(o.text).trim();
+    if (/\b[a-zA-Z] dot$/.test(openText)) return true;
+    const m = /\S+\s+([a-zA-Z]{3,12})$/.exec(openText);
+    if (!m) return false;
+    const word = new RegExp(`\\b${m[1]}\\b`, 'i');
+    const last = o.segments[o.segments.length - 1];
+    if (!last || last.type !== 'text' || !word.test(last.text)) return false;
+    const junction = `${openText.split(/\s+/).slice(-4).join(' ')} ${head.slice(0, 3).join(' ')}`;
+    if (this.junctionMemo?.key !== junction) {
+      const segs = safeConvert(this.converter, protectContractions(normalizeTranscript(junction)), { final: true, context: [] });
+      this.junctionMemo = { key: junction, joins: segs.some((x) => x.type === 'math') && !segs.some((x) => x.type === 'text' && word.test(x.text)) };
+    }
+    return this.junctionMemo.joins;
+  }
+
   // Would a piece that starts at startMs join the open line? Returns the joined
   // text, or null for a new line. Shared by pushFinal and preview so the
   // tentative caption lands where the final one will.
@@ -292,7 +435,7 @@ export class CaptionPipeline {
     if (!o) return null;
     // "sorry, x cubed" after a pause corrects the formula before it: same line.
     const corrects = (startsWithCorrection(text) || endsWithCorrectionCue(o.text)) && o.segments.some((x) => x.type === 'math');
-    const midFormula = endsMidFormula(o.text) || startsMidFormula(text) || awaitsIntegrand(o.segments, text) || splitsMathName(o.text, text) || corrects;
+    const midFormula = endsMidFormula(o.text) || startsMidFormula(text) || awaitsIntegrand(o.segments, text) || splitsMathName(o.text, text) || corrects || this.pausedOnOperator(o, text);
     const gapLimit = midFormula ? this.opts.danglingJoinMs : this.opts.joinGapMs;
     const maxChars = midFormula ? this.opts.maxLineChars * 2 : this.opts.maxLineChars;
     // Apple's recognizer ends a piece with a period even mid-formula ("G prime
@@ -488,7 +631,7 @@ export function demoteTrivialMath(segments) {
     if (talk && /^\s*[+-]?\s*\\infty\s*$/.test(latex)) return { type: 'text', text: /^[a-z ]+$/i.test(s.spoken || '') ? s.spoken : /^\s*-/.test(latex) ? 'negative infinity' : 'infinity' };
     // "infinity for x and infinity for y": a letter listed with the word.
     const listed = latex.match(/^\s*([a-zA-Z])\s*,\s*(?:\\quad\s*)?\\infty\s*$/);
-    const listed2 = latex.match(/^\s*\\infty\s*,\s*(?:\\quad\s*)?([a-zA-Z])\s*$/);
+    const listed2 = latex.match(/^\s*\\infty\s*,\s*(?:\\quad\s*)?([a-zA-Z]|[a-zA-Z]\s*(?:[<>=]|\\[gln]eq?)\s*[^,]+)\s*$/);
     if (talk && listed2) return [{ type: 'text', text: 'infinity ' }, { ...s, latex: listed2[1], spoken: listed2[1] }];
     if (talk && listed) return [{ ...s, latex: listed[1], spoken: listed[1] }, { type: 'text', text: ' and infinity' }];
     return PUNCT_MATH.test(latex) || (NUMBER_MATH.test(latex) && nounAfter) ? { type: 'text', text: s.spoken || latex } : s;
