@@ -36,16 +36,16 @@
 <div class="wrap policy">
 <main id="policy">
 <h1>Privacy policy: Sine Language (live math captions)</h1>
-<p>Last updated: 19 December 2026</p>
+<p>Last updated: 23 December 2026</p>
 <p>Sine Language is a Chrome extension that turns spoken math into written captions. This page says what it does with information. In short: it has no server, no account, no analytics and no ads, and it does not sell or share anything.</p>
 <h2>What the extension handles</h2>
 <p><b>Audio.</b> When you start captions, the extension listens to one of two things:</p>
 <ul>
 <li>the audio of the tab where you clicked its icon (or pressed its shortcut), or</li>
-<li>your microphone, only in the classroom view after you press Start listening.</li>
+<li>your microphone, only after you press Start listening in the classroom view, or choose the microphone in the side panel and press Start.</li>
 </ul>
 <p>The audio is passed to Chrome's built-in speech recognition (the Web Speech API) to be turned into text. By default Chrome sends that audio to Google's speech service to do this, as it does for voice typing in Chrome; Google's handling of it is covered by Google's privacy policy (<a href="https://policies.google.com/privacy">https://policies.google.com/privacy</a>). If you turn on <b>Process speech on this computer</b> in the extension's settings, Chrome recognizes speech with its on-device model and the audio does not leave your computer. The extension itself never records, saves or uploads audio.</p>
-<p><b>Caption text.</b> The recognized words and the formulas made from them are kept in memory on your computer while captions run, so the side panel can show the whole transcript. They are not sent anywhere. They are deleted when you press Clear, stop the classroom view, or close Chrome. A transcript is saved to a file only when you press Save, and only to your own computer.</p>
+<p><b>Caption text.</b> The recognized words and the formulas made from them are kept in memory on your computer while captions run, so the side panel can show the whole transcript. They are not sent anywhere. They are deleted when you press Clear, close the classroom view, or close Chrome. A transcript is saved to a file only when you press Save, and only to your own computer.</p>
 <p><b>Settings.</b> Your choices (text size, language, which options are on) are stored with <code>chrome.storage.sync</code>. If you use Chrome sync, Chrome keeps them with your Google account so they follow you to other computers. They contain nothing about what was said.</p>
 <h2>Optional Smart fix</h2>
 <p>Smart fix is off unless you turn it on under Settings &gt; Advanced. Every choice runs on your own computer:</p>
@@ -63,7 +63,7 @@
 <li><code>contextMenus</code>: the right-click menu on the toolbar icon (classroom view, open the panel).</li>
 <li><code>storage</code>: remember your settings.</li>
 </ul>
-<p>The microphone is asked for by Chrome's own prompt the first time you use the classroom view.</p>
+<p>The microphone is asked for by Chrome's own prompt the first time you use it.</p>
 <h2>Children and schools</h2>
 <p>The extension collects no personal information from anyone, including students under 13. Schools that need audio to stay on school computers should turn on <b>Process speech on this computer</b>.</p>
 <h2>Changes and contact</h2>
