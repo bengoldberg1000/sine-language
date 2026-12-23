@@ -33,7 +33,7 @@ const SOUNDS_LIKE = { ln: 'ellen', dx: 'deeex', dy: 'deewhy', dt: 'deetee', n: '
 const NUMBER_SOUNDS = { to: '2', too: '2', toe: '2', for: '4', fore: '4', ate: '8', won: '1', tree: '3', sex: '6', tin: '10', hero: '0' };
 
 // Little words that are never repaired here (too common next to math).
-const KEEP = new Set(('a an the is are was were be been am it its this that these those there here so and or but if then than as at by for from in into of on to with we you i he she they them us our your my me do does did have has had get gets got can could will would should may might must not no yes just also now well okay ok all any some each every one two three four five six seven eight nine ten zero what which who when where why how because since while about up down out off very more most less same other both such let say says said see means mean gives give given like call called take takes make makes write right left know think want need going go goes come becomes become over under between plus minus times equals equal squared cubed').split(' '));
+const KEEP = new Set(('height width length depth radius a an the is are was were be been am it its this that these those there here so and or but if then than as at by for from in into of on to with we you i he she they them us our your my me do does did have has had get gets got can could will would should may might must not no yes just also now well okay ok all any some each every one two three four five six seven eight nine ten zero what which who when where why how because since while about up down out off very more most less same other both such let say says said see means mean gives give given like call called take takes make makes write right left know think want need going go goes come becomes become over under between plus minus times equals equal squared cubed').split(' '));
 
 // Words that are already math to the converter: never suspects.
 const KNOWN = new Set([...TARGETS, ...'cos sin tan sec csc cot square cube natural point percent degrees degree quantity parenthesis paren open close bracket matrix vector determinant transpose inverse dot cross mod choose given union intersect subset element probability mean variance deviation function variable constant fraction numerator denominator exponent base radius area volume zero'.split(' '),
@@ -159,7 +159,7 @@ export function hearWithContext(text, { convert, contextText = '', maxTries = 40
     // them ("1 over ate", "mew equals 5"). Runs of 2-3 words too ("in a girl").
     const lineWords = wordsOf(current);
     // chemical formulas as Chrome writes them ("NaOH", "HCl", "KMnO") are not misheard words
-    const odd = (w) => /^[a-z]{3,}$/i.test(w) && !KEEP.has(w.toLowerCase()) && !KNOWN.has(w.toLowerCase()) && !/^(?:[A-Z][a-z]?){2,}$/.test(w);
+    const odd = (w) => /^[a-z]{3,}$/i.test(w) && !/^zq/.test(w) && !KEEP.has(w.toLowerCase()) && !KNOWN.has(w.toLowerCase()) && !/^(?:[A-Z][a-z]?){2,}$/.test(w);
     const suspects = [];
     lineWords.forEach((w, i) => {
       // "the line y equals m x plus b", "the tangent line": the noun, not ln.

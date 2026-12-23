@@ -1,4 +1,4 @@
-// Math for All: spoken-math grammar, v1.26 (22 Dec 2026)
+// Math for All: spoken-math grammar, v1.29 (22 Dec 2026)
 // Turns a spoken-math transcript ("one over x plus two", "integral from zero
 // to x of t squared dt") into LaTeX. Deterministic, no network, no eval, no
 // DOM, so it runs inside a Chrome extension under the default CSP.
@@ -470,6 +470,25 @@ function wordingText(s0) {
   }
   // "multiply through by x, x cubed over 2 plus c times x": the instruction is not part of the formula
   if (/\bmultipl(?:y|ying) (?:through|both sides|everything) by\b/i.test(s)) s = s.replace(/\b(multipl(?:y|ying) (?:through|both sides|everything) by (?:\d*[a-z]|\d+)) (?=(?:\d*[a-z]|\d+) (?:squared|cubed|over|plus|minus|times|to the)\b)/gi, '$1 , ');
+  // South Asian classroom wording: "A into B" is A times B, "under root 11" is the square root of 11,
+  // "raised to power 2 by 3" is the power two thirds
+  if (/\binto\b/i.test(s)) s = s.replace(/(?<=(?:^| )(?:\d[\d.]*[a-z]?|[a-z]|d[a-z]|squared?|cubed?|paren|parenthesis|theta|pi) )into(?= (?:\d|[a-z]\b|d[a-z]\b|minus |negative |open |the square root|square root|under root|sine?\b|cos\b|cosine\b|log\b|partial\b))/gi,
+    (m, off) => (/\b(?:plug\w*|put\w*|substitut\w*|divid\w*|break\w*|broken|split\w*|turn\w*|convert\w*|chang\w*|go|goes|going|get\w*|look\w*|tak\w*|bring\w*|factor\w*|insert\w*|back|fits?|comes?|map\w*|sen[dt]\w*)\b[^,.]{0,40}$/i.test(s.slice(0, off)) ? m : 'times'));
+  if (/\bunder root\b/i.test(s)) s = s.replace(/\b(?:over )?under root (?:of )?(\d+|[a-z])\b(?= (?:minus |negative )?\d+ over\b)/gi, (m, n) => `${/^over/i.test(m) ? 'over ' : ''}square root of ${n} ,`).replace(/\bunder root(?: of)?\b/gi, 'square root of');
+  if (/\braised to power\b/i.test(s)) s = s.replace(/\braised to power\b/gi, 'raised to the power');
+  if (/\bpower (?:minus |negative )?\d+ by \d+\b/i.test(s)) s = s.replace(/\b(power (?:minus |negative )?\d+) by (?=\d+\b)/gi, '$1 over ');
+  // a word said twice inside a derivative: "partial w partial partial x" (but "partial partial x of f" is the operator d/dx)
+  if (/\bpartial partial\b/i.test(s)) s = s.replace(/(?<=\bpartial [a-z] )partial (?:partial )+(?=[a-z]\b(?! of\b))/gi, 'partial ');
+  // "u x norm is equal to x norm": the norm named after its vector
+  if (/\bnorm\b/i.test(s) && !/\bnorm of\b/i.test(s)) s = s.replace(/(?<=^|\b(?:equals|is equal to|is|and|then|times|so) )((?:[a-z] ){1,2})norm(?= (?:is|equals|times|squared|,)\b| *$)/gi, (m, v) => `the norm of ${v.trim()} ,`.replace(/ ,$/, ''));
+  // "... equals 9, solving for x gives x equals 3", "which gives x equals 2": "gives" before a new equation is not an equals sign (v1.29)
+  if (/\b(?:gives|give|giving|yields|get|gets) (?:us |you |me )?[a-z] (?:equals|is equal to)\b/i.test(s)) s = s.replace(/(?:,? ?\b(?:and )?(?:so )?solving (?:this |it |that )?for [a-z])? (?:which |that |this |it )?(?:gives|give|giving|yields|we get|you get|get|gets)(?: us| you| me)? (?=[a-z] (?:equals|is equal to) )/gi, (m, off) => (/(?:^| )(?:\d[\d.]*[a-z]?|[a-z]|squared|cubed|paren|parenthesis)$/i.test(s.slice(0, off)) ? (/solving/i.test(m) ? ' implies ' : ' , ') : m));
+  // "the sum from 3 to n plus 1 of ...": a two-term upper limit right before "of" (v1.29)
+  if (/\b(?:sum|summation|product) (?:from|for|over|where|as)\b/i.test(s)) s = s.replace(/\b((?:sum|summation|product) (?:from|for|over|where|as) (?:[a-z] (?:equals|is|goes from|going from|running from) )?(?:negative )?(?:\d+|[a-z]) (?:to|up to|through|until) )((?:\d+ ?)?[a-z]|\d+) (plus|minus) (\d+|[a-z])(?= of\b)/gi, '$1open paren $2 $3 $4 close paren');
+  // "4x squared take away 25", "6 subtract the absolute value of x": minus, between two pieces of math
+  if (/\b(?:take away|subtract)\b/i.test(s)) s = s.replace(/(?<=(?:^| )(?:\d[\d.]*[a-z]?|[a-z]|squared|cubed|paren|parenthesis|pi|theta) )(?:take away|subtract)(?= (?:the (?:absolute|square|cube|quantity|natural)|\d[\d.]*[a-z]?|[a-z]\b(?! (?:from|both))|negative|open|sine|cosine|log|ln|pi|theta)\b)(?!(?: \S+){1,5} (?:from|both sides|on both|off)\b)/gi, 'minus');
+  // "a approximately equals 130"
+  if (/\bapproximately equals?\b/i.test(s)) s = s.replace(/\b(?:is )?approximately equals?\b(?! to\b)/gi, 'is approximately equal to');
   if (/\boff\b/i.test(s)) s = s.replace(/(?<=\b(?:sine?|cosine|cos|tangent|tan|log|ln|root|[fgh]|prime|determinant|det|integral|limit|sum|partial|inverse|square|cube|value|product|derivative|gcd|sub [a-z0-9]) )off(?= (?:the |open |negative |minus )?(?:[a-z]\b|\d|quantity|paren|sine|cosine|pi|theta))/gi, 'of');
   if (/\bwon\b/i.test(s)) s = s.replace(/(?<=\b(?:to|minus|plus|times|over|equals|negative|is|paren|parenthesis|from|[xy]|sub|by) )won(?= (?:plus|minus|times|over|divided|half|third|squared|equals|is|of|to|close|in|all|you get|[xyz])\b| *$| ,)/gi, 'one');
   if (/\bhe (to the|raised to)\b/i.test(s)) s = s.replace(/\bhe (?=(?:to the|raised to(?: the)?) (?:[a-z]\b|\d|minus|negative|power))/gi, 'e ');
@@ -485,7 +504,7 @@ function wordingText(s0) {
   if (/\b(in (?:parentheses|parenthesis|parens|brackets)|quantity|all (?:squared|cubed))\b/i.test(s)) s = postfixGroups(s);
   // plus or minus
   // ("1 times 1 plus 2 times minus 2 plus minus 3 times 1" is plain arithmetic: plus, then a negative number)
-  if (/\b(plus minus|give or take)\b/i.test(s)) s = s.replace(/\bplus minus\b/gi, (m) => (/(?:^| )(?:[a-z]|pi|omega|sigma|theta|mu|bar|root|\d+[a-z]+)(?: |$)/i.test(s.replace(/\b(?:a|i)\b/gi, '')) ? 'plus or minus' : m))
+  if (/\b(plus minus|give or take)\b/i.test(s)) s = s.replace(/\bplus minus\b/gi, (m, off) => (/^ (?:the )?(?:square )?root\b/i.test(s.slice(off + m.length)) || /(?:^|\b(?:equals|is|to|are|,) )$/i.test(s.slice(0, off)) || /\b(?:bar|hat|sigma|standard (?:error|deviation)|margin|z star|t star)\b/i.test(s) ? 'plus or minus' : m))
     .replace(/(?<=\b(?:[a-z]|\d[\d.]*|bar|hat) )give or take(?= (?:\d|the square root|square root|root\b|[a-z]\b))/gi, 'plus or minus');
   // logarithms with a base, in any order
   if (/\blog/i.test(s) && /\b(base|sub)\b/i.test(s)) {
@@ -955,7 +974,9 @@ function lex(text, opts) {
       if (/^[a-z]$/.test(nx) && nx !== 'd' && ((words[i + 2] && words[i + 2].lower === 'd' && words[i + 3] && (/^[a-z]$/.test(words[i + 3].lower) || (GREEK.includes(GREEK_ALIAS[words[i + 3].lower] || words[i + 3].lower) && words[i + 3].lower !== 'pi'))) || (toks.length && toks[toks.length - 1].t === 'DIFF' && /^d /i.test(toks[toks.length - 1].src || '')))) {
         toks.push({ t: 'DIFF', v: nx, src: 'd ' + words[i + 1].w }); i += 2; continue;
       }
-      const endish = !words[i + 2] || ['equals', 'is', 'from', 'plus', 'minus', ',', '.', 'and', 'which', 'equal'].includes(words[i + 2].lower);
+      const endish = !words[i + 2] || ['equals', 'is', 'from', 'plus', 'minus', ',', '.', 'and', 'which', 'equal'].includes(words[i + 2].lower)
+        // "... the integral over c d s now what is this": the sentence goes on in plain words (v1.28)
+        || (on(opts, 'R28') && /^(now|so|okay|ok|right|then|well|but|because|where|what|here|we|you|it|that|this|with|when|if|all|just|again|alright)$/.test(words[i + 2].lower));
       if (/^[a-z]$/.test(nx) && (intBefore && endish || words[i + 2] && !['over', 'by'].includes(words[i + 2].lower) && (words[i - 1] && ['over', 'by'].includes(words[i - 1].lower) || /^d[a-z]$/.test(words[i + 2].lower)))) {
         toks.push({ t: 'DIFF', v: nx, src: 'd ' + words[i + 1].w }); i += 2; continue;
       }
@@ -1491,6 +1512,22 @@ function statLex(toks, opts) {
 
 // Context fixes that need neighbours: articles, "by" as a variable, "d" operator.
 function postLex(toks, opts) {
+  // a derivative ratio that is squared as a whole (arc length): "the quantity dy over dx squared",
+  // "open paren dy over dx close paren squared", "dy over dx quantity squared", and after a plus or a root "dx dt squared" (v1.29)
+  for (let k = 0; k < toks.length - 2; k++) {
+    let j = k, open = false;
+    if (['QTY', 'LPAR'].includes(toks[j].t) && toks[j + 1] && toks[j + 1].t === 'DIFF') { open = true; j++; }
+    const a = toks[j], hasOver = toks[j + 1] && toks[j + 1].t === 'OVER', b = toks[j + (hasOver ? 2 : 1)];
+    if (!a || a.t !== 'DIFF' || !b || b.t !== 'DIFF' || a.v === b.v) continue;
+    let e = j + (hasOver ? 3 : 2), close = false;
+    if (toks[e] && (toks[e].t === 'RPAR' || /^(?:the )?quantity$/.test(toks[e].src || ''))) { close = true; e++; }
+    const p = toks[e], pv = toks[k - 1];
+    if (!p || p.t !== 'POST' || !/^\^[23]$/.test(p.v)) continue;
+    const lead = !pv || (pv.t === 'OP' && /^[+-]$/.test(pv.v)) || /root/.test(pv.src || '') || (pv.t === 'OF' && toks[k - 2] && /root/.test(toks[k - 2].src || ''));
+    if (!(open || close || (lead && (!hasOver || (toks[e + 1] && toks[e + 1].t === 'DIFF'))))) continue;
+    if (!hasOver && !lead) continue;
+    toks.splice(k, e + 1 - k, { t: 'VAR', v: '(\\frac{d' + a.v + '}{d' + b.v + '})' + p.v.replace(/\^(\d)/, '^{$1}'), src: toks.slice(k, e + 1).map((t) => t.src).join(' '), atom: true });
+  }
   laLex(toks, opts);
   statLex(toks, opts);
   intLex(toks, opts);
@@ -3611,6 +3648,12 @@ function parseMath(toks, opts) {
     const r = parseMath(toks.slice(0, -1), opts);
     return { ...r, latex: `${r.latex} \\, d${toks[toks.length - 1].v}` };
   }
+  // "ds equals the square root of ... dt": a differential on the left, a root on the right, the closing differential stands outside the root (v1.29)
+  if (on(opts, 'R28') && lastRel === 1 && toks.length >= 6 && toks[0].t === 'DIFF' && toks[1].v === '=' && /root/.test(toks[2].src || '') && toks[toks.length - 1].t === 'DIFF'
+    && !['OP', 'OF', 'POW', 'SUB', 'DOT', 'OVER'].includes(toks[toks.length - 2].t) && !toks.slice(2, -1).some(t => ['DIFF', 'INT', 'COMMA', 'AND', 'REL'].includes(t.t))) {
+    const r = parseMath(toks.slice(0, -1), opts);
+    return { ...r, latex: `${r.latex} \\, d${toks[toks.length - 1].v}` };
+  }
   const p = new Parser(toks, opts);
   // R15b needs to know whether "over" closes the expression: compute once here
   markNumeratorGreedy(toks, opts);
@@ -4002,7 +4045,9 @@ function lectureLex(toks, opts) {
       && toks[k - 3] && toks[k - 3].t === 'OP' && ['+', '-'].includes(toks[k - 3].v) && toks[k + 2] && ['FROM', 'EVAL'].includes(toks[k + 2].t)) { t.tightNum = true; continue; }
     // "t goes from 0 to 1", "y ranges from 0 to root x", "r between 0 and 1" -> 0 \le t \le 1
     if ((isLetter(t) || (on(opts, 'R25') && t.t === 'VAR' && /^\\(theta|phi|rho|tau)$/.test(t.v))) && (k === 0 || ['WORD', 'FILLER', 'AND', 'COMMA'].includes(pv.t))) {
-      let f = k + 1; const verb = toks[f] && toks[f].t === 'WORD' && /^(goes|ranges|runs|varies|going|ranging|running)$/i.test(toks[f].src || '');
+      // "x was varying from 1 to x 1", "t is going from 0 to 2" (v1.28)
+      if (nx && nx.t === 'REL' && /^(is|was|will be)$/i.test((nx.src || '').trim()) && toks[k + 2] && toks[k + 2].t === 'WORD' && /^(going|ranging|running|varying)$/i.test(toks[k + 2].src || '') && toks[k + 3] && toks[k + 3].t === 'FROM') toks.splice(k + 1, 1);
+      let f = k + 1; const verb = toks[f] && toks[f].t === 'WORD' && /^(goes|ranges|runs|varies|going|ranging|running|varying)$/i.test(toks[f].src || '');
       if (verb) f++;
       const fr = toks[f];
       if (fr && fr.t === 'FROM' && (verb ? !/between/i.test(fr.src || '') : /between/i.test(fr.src || ''))) {
@@ -4126,7 +4171,7 @@ function intLex(toks, opts) {
 }
 
 function tidy(s) {
-  return s.replace(/\s+/g, ' ').replace(/\( /g, '(').replace(/ \)/g, ')').trim();
+  return s.replace(/\s+/g, ' ').replace(/\( /g, '(').replace(/ \)/g, ')').replace(/(\\(?:sum|prod)_(?:\{[^{}]*\}|\w)\^)\{\(([^(){}]*)\)\}/g, '$1{$2}').trim();
 }
 
 /* ----------------------------------------------------------------------- */
@@ -4250,6 +4295,8 @@ function plainLex(toks) {
       if (pv && pv.t === 'REL' && /^(is|are|was|will be|would be|must be|can be|could be|has to be|should be|might be|may be)$/.test(low(pv))) toks[k - 1] = W(pv);
       continue;
     }
+    // "that's an h, not a natural log": the article before a function's name, after "not"
+    if (t.t === 'VAR' && low(t) === 'a' && nx && nx.t === 'FUNC' && pv && /^(not|zqwordnot)$/i.test(low(pv)) && ['POST', 'WORD'].includes(pv.t)) { toks[k] = W(t); toks[k - 1] = W(pv); toks[k + 1] = W(nx); continue; }
     if (t.t === 'OP' && low(t) === 'times' && plain(pv) && nx && nx.t === 'REL' && /^(are|were|have)$/.test(low(nx))) { toks[k] = W(t); toks[k + 1] = W(nx); continue; }
     if (t.t === 'VAR' && t.src === 'I' && plain(pv) && nx && ((nx.t === 'WORD' && /^(will|am|have|had|think|want|need|hope|would|can|could|should|was|do|did|see|know|guess|mean)$/.test(low(nx))) || (nx.t === 'REL' && /^will be$/.test(low(nx))))) {
       toks[k] = W(t);

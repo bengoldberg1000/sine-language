@@ -198,13 +198,16 @@ export function repairMisheard(text, convert) {
       continue;
     }
     if ((w === 'for' || w === 'forex') && (STRONG_OPS.has(lower[i - 1]) || FN_WORDS.has(lower[i - 1]) || (lower[i - 1] === 'the' && lower[i - 2] === 'to') || (lower[i - 1] === 'of' && (FN_WORDS.has(lower[i - 2]) || lower[i - 2] === 'log')))
-      && (w === 'forex' || /^([xytu]|d[xytu])$/.test(lower[i + 1] || ''))) {
+      && (w === 'forex' || /^([xytu]|d[xytu])$/.test(lower[i + 1] || '')
+        // "b squared minus for a c" (real Chrome, quadratic formula): 4ac
+        || (STRONG_OPS.has(lower[i - 1]) && /^[a-z]$/.test(lower[i + 1] || '') && /^[a-z]$/.test(lower[i + 2] || '')))) {
       const rep = w === 'forex' ? '4x' : '4';
       const cand = [...words.slice(0, i), rep, ...words.slice(i + 1)];
       if (w === 'forex' || check(cand)) { words[i] = rep; lower[i] = rep; base = null; }
       continue;
     }
-    if (w === 'for' && /^d[xytu]$/.test(lower[i + 1] || '') && !isTerm(lower[i - 1])) { words[i] = '4'; lower[i] = '4'; base = null; continue; }
+    // not "solve this equation for dx", "substitute in for du"
+    if (w === 'for' && /^d[xytu]$/.test(lower[i + 1] || '') && !isTerm(lower[i - 1]) && !/^(equations?|expression|formula|solv\w*|it|this|that|them|in|out|terms?|substitut\w*|look\w*|account\w*|rule)$/.test(lower[i - 1] || '')) { words[i] = '4'; lower[i] = '4'; base = null; continue; }
     // chemistry words and formulas as Chrome writes them ("pOH", "NaOH", "sys", "cathode") are what was said
     if (/[A-Z]/.test(words[i].slice(1)) || CHEM_KEEP.has(w)) continue;
     // "our p h", "our pKa": a possessive before a chemistry quantity, not the letter r

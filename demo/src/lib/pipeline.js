@@ -10,6 +10,7 @@ import { decideText, decideSegments, restoreDecisionWords } from './decide.js';
 import { applyDescribedSteps, echoLostPower } from './steps.js';
 import { repairMisheard } from './mishear.js';
 import { hearWithContext, quality as hearQuality } from './hear.js';
+import { hearTopicWords } from './topic-words.js';
 import { lectureVocabulary, reviseText } from './revise.js';
 import { applyCapitals } from './capitals.js';
 import { applySelfCorrections, startsWithCorrection, endsWithCorrectionCue } from './corrections.js';
@@ -42,6 +43,7 @@ export function normalizeTranscript(text) {
 // "the first one" (the word, not 1) and fillers (um, uh).
 const MATH_BEFORE = /^(of|plus|minus|times|over|equals|d|sub|and|\d+|pi|root|negative)$/;
 const MATH_AFTER = /^(squared|cubed|plus|minus|times|over|equals|prime|sub|to|dx|dy|dt)$/;
+const X_AFTER = /^(gets|goes|approaches|tends|increases|decreases|grows)$/; // "as ex gets larger"
 const LETTER_WORDS = { ex: 'x', why: 'y', be: 'b', bee: 'b', see: 'c', sea: 'c', are: 'r', tea: 't', you: 'u', eye: 'i' };
 // Apple's recognizer (the iPhone and Mac apps) adds commas and periods that
 // Chrome never sends, and often in the middle of a formula: "x 0. minus y",
@@ -93,6 +95,89 @@ export function fixChromeText(text) {
     const partial = (w) => w.replace(/\bdel\b/gi, 'partial');
     return `${partial(top)} over ${partial(bottom)}`;
   });
+  // "times this quantity | one over two x plus one over two": "this quantity" points at the
+  // board; only "the quantity ..." opens a group.
+  t = t.replace(/\b(this|that|which|same|whole|some|each|any|other|another) quantity\b(?! (?:squared|cubed|to the|over|times|plus|minus))/gi, '$1 zqwordqty');
+  // Real Chrome (loop, 22 Dec): "so when I integrate this", "then I multiply by 2", "I square
+  // both sides": the speaker, not the letter i. "that's an H not a natural log": not "h naught".
+  t = t.replace(/\b[Ii] (integrate|multiply|divide|square|cube|differentiate|subtract|add|take|sum|double|halve|factor|simplify|evaluate|plug|substitute|solve|compute)\b/g, (m, v) => `zqwordi ${/^(multiply|divide|add|subtract|square|cube|double|halve|sum)$/.test(v) ? `zqw${v}qz` : v}`);
+  t = t.replace(/\b([a-zA-Z]) not (?=(?:a|an|the|just|only|really|quite|exactly|necessarily|always)\b)/g, '$1 zqwordnot ');
+  // Real Chrome, arc length: "the square root of DxD t squared plus dy DT squared" is
+  // (dx/dt)^2 + (dy/dt)^2; "we have a one half in front" is the number, not a times 1/2.
+  t = t.replace(/\bD([xyz])D\b/g, 'd$1 d');
+  // (Not under a said integral: the grammar cannot yet place the group there; sent to its thread.)
+  if (!/\bintegral\b/i.test(t)) t = t.replace(/\bd ?([xyzrs]) ?d ?([tuxs]) squared\b/gi, (m, a, b) => (a.toLowerCase() === b.toLowerCase() ? m : `open paren d${a.toLowerCase()} over d${b.toLowerCase()} close paren squared`));
+  t = t.replace(/\b(have|has|had|get|gets|got|with|by|just|is|was) a (?=(?:one|1) (?:half|third|fourth|quarter|fifth|sixth|eighth|tenth)\b)/gi, '$1 ');
+  t = t.replace(/\b[Ii] (?=(?:was|am|had|pulled|wrote|said|did|didn't|don't)\b)/g, 'zqwordi ');
+  t = t.replace(/\b(take|takes|took|taking) (a|the) (square|cube) root\b(?= (?:and|so|then|you|we|on|here|there|right|okay)\b|$)/gi, '$1 $2 zqw$3qz zqwrootqz');
+  t = t.replace(/\b(\d+)(?:st|nd|rd|th) degree\b/gi, (m, n) => { const w = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'][+n]; return w ? `zqw${w}qz zqwdegreeqz` : m; });
+  t = t.replace(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth) degree\b/gi, (m, w) => `zqw${w.toLowerCase()}qz zqwdegreeqz`);
+  t = t.replace(/\bevaluated a (?=(?:pi|\d|[a-z] (?:equals|=))\b)/gi, 'evaluated at ');
+  // Real Chrome (round 3, MIT 18.01 / 18.03): "the partial sums", "an improper integral just goes
+  // up to n" are talk; "xdot" is x dot; "x dot is negative" is the inequality on the board.
+  t = t.replace(/\bpartial (?=(?:sum|sums|fraction|fractions)\b)/gi, 'zqwpartialqz ');
+  t = t.replace(/\b(an|the|this|that|of|improper) improper integral(s?)\b(?! (?:of|from|over)\b)/gi, '$1 zqwimproperqz zqwintegral$2qz');
+  t = t.replace(/\b([xyz])dot\b/gi, '$1 dot');
+  t = t.replace(/\b([xyz]|theta) (dot|double dot|prime|double prime) is (positive|negative)\b/gi, (m, v, d, sgn) => `${v} ${d} is ${sgn.toLowerCase() === 'positive' ? 'greater' : 'less'} than 0`);
+  // Real Chrome (round 4, MIT 18.03 / 18.06): "3x3" is 3 by 3; "the exponential of 80" and
+  // "e to the 80" are "A t"; "sign in t" is sine n t; "(well|little) plus transform" is Laplace.
+  t = t.replace(/\b(\d)x(\d)\b(?! ?(?:squared|cubed|\^))/g, '$1 by $2');
+  t = t.replace(/\b(e to the (?:minus |negative )?|exponential (?:of )?(?:minus |negative )?)80\b/gi, '$1a t');
+  t = t.replace(/\bsign in ([tx])\b/gi, 'sine n $1');
+  t = t.replace(/\b(?:well|little|the plus|la) plus transform(s?)\b/gi, 'Laplace transform$1');
+  // Round 5 (MIT 18.06): "A is A2 x 3 matrix" is "a 2 by 3"; "determinative d" and "the terminal
+  // of d" are the determinant; "London" is lambda beside math.
+  t = t.replace(/\b[Aa](\d) ?[x×] ?(\d)\b(?= matri)/gi, 'zqwaqz $1 by $2');
+  t = t.replace(/\b(\d) x (\d)\b(?= matri)/gi, '$1 by $2');
+  t = t.replace(/\b(?:determinative|the terminal of|determine and of|0 terminal)\b/gi, 'determinant of');
+  if (/\bLondon\b/.test(t) && /\b(squared|minus|plus|equals|trace|determinant|eigen\w*)\b|[=+]/i.test(t)) t = t.replace(/\bLondon\b/g, 'lambda');
+  // Round 6 (new lectures, MIT 8.01 / 18.06 Strang): "as a 10,000 times larger" keeps its
+  // article; "our transpose are" is R transpose R; "this is one quarter" of the plane is a word;
+  // "inside RN" is R n; "and I multiplied by" is the speaker.
+  t = t.replace(/\b(as|has|have|is|was|by|get|got) a (?=\d[\d,]* times\b)/gi, '$1 zqwaqz ');
+  t = t.replace(/\bour (transposed?)\b/gi, 'R $1').replace(/\b(R transposed?) are\b/g, '$1 R');
+  t = t.replace(/\b(this is|that is|that's|in this|out of this|the|a) (?:one )?quarter(?! of (?:[a-z]\b|the (?:way|circle)))\b/gi, (m, a) => `${a} ${/one quarter/i.test(m) ? 'zqwordone ' : ''}zqwquarterqz`);
+  if (/\b(vector|space|spaces|subspace|inside|in)\b/i.test(t)) t = t.replace(/\bRN\b/g, 'capital R to the n');
+  t = t.replace(/\b(and|then|so|if|when|because|that|what|once) [Ii] (multiplied|divided|added|subtracted|integrated|differentiated)\b/g, (m, c, v) => `${c} zqwordi ${/^(multiplied|divided|added|subtracted|squared)$/.test(v) ? `zqw${v}qz` : v}`);
+  t = t.replace(/\bI (?=(?:plotted|tried|found|called|took)\b)/g, 'zqwordi ');
+  t = t.replace(/\b(two|2) half (?=(?:spaces|planes|lines)\b)/gi, 'zqwtwoqz zqwhalfqz ');
+  // Round 7 (MIT 18.06 lecture 21): "the other one had to be minus one" is the verb, then -1;
+  // "one is just three eye more than the other" is 3I; "lambd x" is lambda x.
+  t = t.replace(/\b(had|has|have|ought) to be (?=(?:minus|negative)\b)/gi, '$1 to zqwbeqz ');
+  t = t.replace(/\b(\d+|two|three|four|five) eye\b(?= (?:more|less|to|from|and|times|\+|plus|minus))/gi, '$1 I');
+  t = t.replace(/\blambd\b/gi, 'lambda');
+  // "Linda squared minus trace of a Linda" is lambda (MIT 18.03), when the sentence has math in it.
+  if (/\bL[iy]nda\b/.test(t) && /\b(squared|minus|plus|equals|trace|determinant|times|eigen\w*|matrix)\b|[=+]/i.test(t)) t = t.replace(/\bL[iy]nda\b/g, 'lambda');
+  t = t.replace(/\begg and (value|vector)(s?)\b/gi, 'eigen$1$2');
+  // Real Chrome writes "start at 1 and end at 5" as clock times ("1:00", "5:00").
+  t = t.replace(/\b(\d{1,2}):00\b(?! ?(?:a\.?m|p\.?m|o'clock)\b)/gi, '$1');
+  // The article before a number or a root is a word: "we get a root 3", "that's a pi over 2",
+  // "I get a 2 to the k", "pulled out a factor of two", "times an x squared", "times a constant".
+  t = t.replace(/\b(get|gets|got|have|has|take|takes|that's|it's|out|is just|with) a (?=(?:(?:square |cube )?root|pi over|factor of|\d+ to the)\b)/gi, '$1 zqwaqz ');
+  t = t.replace(/\bfactor of (?=(?:\d+|one|two|three|four|five|six|ten|[a-z])\b)/gi, 'zqwfactorqz zqwofqz ');
+  t = t.replace(/\b(times|by|have|get|or) a constant\b(?! (?:c|k|of)\b)/gi, '$1 zqwaqz zqwconstantqz');
+  t = t.replace(/\b(\w+) degree (?=(?:term|terms|polynomial|polynomials|equation)\b)/gi, '$1 zqwdegreeqz ');
+  // Real Chrome: "OnePlus x" is 1 plus x; "cuz" is a word; "tangent to the line y equals x"
+  // is talk about a tangent line, not tan of ln y.
+  t = t.replace(/\bOne ?Plus\b/g, '1 plus').replace(/\bcuz\b/gi, 'zqwcuzqz');
+  t = t.replace(/\btangent (?=(?:to|at|line|lines|plane|planes|vector|vectors|space)\b)/gi, 'zqwtangentqz ');
+  // Real Chrome (loop, 22 Dec, MIT 18.01 / 18.02): "DUI" is dy; "and some x minus M sub y" is
+  // N sub x minus M sub y (Green's theorem); "the limit I felt the X goes to 0" is "as delta x".
+  t = t.replace(/\bDUI\b/g, 'dy');
+  t = t.replace(/\band some ([xyz]) (minus|plus|-|\+) ([a-zA-Z]) sub ([xyz])\b/gi, 'N sub $1 $2 $3 sub $4');
+  t = t.replace(/\band some ([xyz]) (minus|-) M\b/g, 'N sub $1 minus M');
+  t = t.replace(/\b(?:I|as|a|is) felt the ([xyth])\b(?= (?:goes|go|going|approaches|tends)\b)/gi, 'as delta $1');
+  // The difference quotient: "f of x plus delta x minus f of x" is f(x + delta x) - f(x).
+  t = t.replace(/\b([fgh]) of ([xyt]) (?:plus|\+) (delta \2|h) (?:minus|-) \1 of \2\b(?= (?:the )?(?:whole |entire )?(?:quantity|thing)\b| all over\b)/gi, '$1 of open paren $2 plus $3 close paren minus $1 of $2');
+  // "the integral representation of the volume": talk about an integral, not one to draw.
+  t = t.replace(/\b(integral|derivative|limit|sum) (?=(?:representation|form|formula|sign|symbol|notation|version|test|rule|definition)\b)/gi, (m, w) => `zqw${w.toLowerCase()}qz `);
+  // Real Chrome (loop, 22 Dec): "two ah ^ 3 / 3" is 2ah^3/3: "ah" before a power is the
+  // letters a h. "MDX + n d y" is M dx + N dy. "*" is times.
+  t = t.replace(/\bah (?=\^|squared\b|cubed\b|to the\b)/gi, 'a h ');
+  t = t.replace(/\b([MNPQFG])D([XYZTU])\b/g, (m, a, v) => `${a} d${v.toLowerCase()}`);
+  t = t.replace(/(\S) \* (?=\S)/g, '$1 times ');
+  // "the integral over this closed curve C of ...": the curve is the integral's, not a function.
+  t = t.replace(/\bintegral (?:over|around|along) (?:this|the|that|a|our) (closed )?(?:curve|path|loop|contour|boundary) ([a-zA-Z]) of\b/gi, (m, closed, c) => `${closed ? 'closed ' : ''}integral over ${c.toUpperCase()} of`);
   // Chrome writes a spoken "times" as the sign: "F prime of C × B - a". Between letters it
   // is read as the word, so the product is grouped the way the spoken one is ((b - a), no
   // cross). Plain arithmetic (3 × 4), sizes (2 × 2) and talk about vectors (u × v is a cross
@@ -117,6 +202,11 @@ export function fixChromeText(text) {
   // "vector dS" = "d S vector": the vector surface / line element (bold on screen, capitals.js).
   t = t.replace(/\b(?:vector d ?([sra])|d([sra]) vector)\b(?! (?:vector|d|over|by)\b)/gi, (m, a, b) => `d ${a || b} vector`);
   t = t.replace(/\bco[- ]?sign\b/gi, 'cosine').replace(/\btan gent\b/gi, 'tangent').replace(/\bsee cant\b/gi, 'secant');
+  // Chrome's British recognizer (listener.js) writes "to infinity" as "2 infinity" ("from R2 infinity",
+  // "are 1 2 infinity"), "2 times 3" as "2 x 3" and "z of t" as "Z oft"; "piy" is pi y.
+  t = t.replace(/\b([a-z]|\d+) ?2 (?=infinity\b)/gi, '$1 to ');
+  t = t.replace(/\b(\d+) x (?=\d+\b(?! (?:\w+ )?(?:matrix|matrices|grid|array|table|determinant|system|block)\b))/g, '$1 times ');
+  t = t.replace(/\b([a-z]) oft\b/gi, '$1 of t').replace(/\bpi([xyrh])\b/g, 'pi $1');
   // "cosx", "sinx", "secx": a function name fused with its variable.
   t = t.replace(/\b(sin|cos|tan|sec|csc|cot|ln|log)([xyzuvwtab])\b/gi, (m, f, v) => (/^(cost|cosh|sinh|tanh|login|logs|loge)$/i.test(m) ? m : `${f} ${v}`));
   // "2/5 M R squared", "3/2 k T": a fraction written before letters is their coefficient (\frac{2}{5}MR^2), not 2 over 5MR^2
@@ -153,9 +243,10 @@ export function fixChromeText(text) {
     const power = prev === 'the' && (w[i - 2] || '').toLowerCase() === 'to' && /^([a-z]|\d+|ex|why|pi)$/i.test(w[i - 3] || '') && /^(ex|why|tea|eye|are|bee)$/.test(lw);
     const squared = /^(square|cube)$/.test(next) && lw === 'ex';
     const bound = lw === 'are' && prev === 'from' && next === 'to';
+    const moving = (lw === 'ex' || lw === 'why') && X_AFTER.test(next);
     // "times are tough": an operator word that opens the sentence has nothing to multiply.
     const opener = i === 1 && /^(times|plus|minus|over|and|of)$/.test(prev);
-    if ((lw !== 'you' && MATH_BEFORE.test(prev) && !opener) || after || power || squared || bound) w[i] = LETTER_WORDS[lw];
+    if ((lw !== 'you' && MATH_BEFORE.test(prev) && !opener) || after || power || squared || bound || moving) w[i] = LETTER_WORDS[lw];
   }
   t = w.join(' ');
   t = t.replace(/\b(the|this|that|which|each|every|first|second|third|last|next|other|another|no|any|same) one\b(?! (half|third|thirds|fourth|fourths|fifth|sixth|seventh|eighth|ninth|tenth|quarter|over|plus|minus|times))/gi, '$1 zqwordone');
@@ -169,10 +260,13 @@ export const DEFAULT_PIPELINE_OPTIONS = {
   joinGapMs: 2500,     // pieces closer than this join the open line...
   danglingJoinMs: 8000, // ...or up to this long if the line stops mid-formula ("pi over 2 minus pi over 3 is")
   maxLineChars: 400,   // ...unless the line would get this long (longer lines give the converter more context)
+  stickyJoin: true,    // a phrase that started on the open line stays there while it grows (no jump to its own line)
+  maxOpenChars: 0,     // 250 = decide by the length of the open line alone (a growing phrase never jumps to its own line); 0 = old rule. Off: at 250 the held-out long-form test fell 56.1 to 53.0% and formula redraws rose (PR 59 review, 22 Dec 2026)
   fillIn: true,        // fill in parts speakers skip (dx)
   decide: true,        // context decisions: formula or talk about math (decide.js)
   revise: true,        // go back over recent lines when the lecture has said a math word clearly elsewhere (revise.js)
   hear: true,          // odd words in a line with math: try sound-alike math words, keep what completes the formula (hear.js)
+  topicWords: true,    // names the lecture's topic uses (determinant, eigenvalues, Laplace transform) heard as everyday words (topic-words.js)
   steps: true,         // show the formula a described step gives ("add one to the exponent and divide by it"), steps.js
   repairMisheard: true, // swap sound-alike words back to math when the context is math (mishear.js)
   capitals: true,      // put capitals back from context (F vs f, A matrix, P(A)); see capitals.js
@@ -213,6 +307,9 @@ export class CaptionPipeline {
     // and the order of integration named earlier.
     const contextText = past.slice(-8).map((l) => l.text).join(' ');
     const decideContext = past.slice(-8).flatMap((l) => l.segments);
+    // Names of the lecture's topic heard as everyday words ("egg in values"): put back first,
+    // so every later step reads the right word (src/lib/topic-words.js).
+    if (this.opts.topicWords && rules) text = hearTopicWords(text, { contextText: past.slice(-40).map((l) => l.text).join(' ') }).text;
     // Misheard math words first (src/lib/mishear.js: known pairs and sound-alikes,
     // each checked against what the converter can read).
     const read = (t) => safeConvert(this.converter, protectContractions(normalizeTranscript(t)), { final, context });
@@ -318,7 +415,9 @@ export class CaptionPipeline {
     this.repairCache ||= new Map();
     if (this.repairCache.has(text)) return this.repairCache.get(text);
     // "co sign" is one word to fixChromeText; keep the repair from reading "sign" alone.
-    const fixed = repairMisheard(String(text).replace(/\bco[- ]sign\b/gi, 'cosine'), read);
+    // "times an x squared": the article, not the letter n (real Chrome, 22 Dec).
+    const articles = String(text).replace(/\b(times|have|get|gets|took|take|or) an (?=[a-z] (?:squared|cubed|to the)\b)/gi, '$1 zqwanqz ');
+    const fixed = repairMisheard(articles.replace(/\bco[- ]sign\b/gi, 'cosine'), read);
     if (this.repairCache.size > 200) this.repairCache.clear();
     this.repairCache.set(text, fixed);
     return fixed;
@@ -442,8 +541,23 @@ export class CaptionPipeline {
     // of x 0." then "times x minus x 0"): a piece that carries the formula on
     // still joins, without the period.
     const carriesOn = /\.$/.test(o.text) && (carriesOnAfterPeriod(text) || corrects);
+    // Does the phrase fit on the open line? Decided ONCE per phrase, when its first words
+    // arrive, and kept while it grows: before, a growing phrase started on the old line and
+    // jumped to its own line when the two together passed the limit (19 jumps in 17 minutes
+    // with the UK recognizer's long phrases, 22 Dec 2026). A phrase that arrives whole (no
+    // tentative words, as in the benches) is judged as before.
+    const key = `${o.id}:${startMs}`;
+    let fits;
+    if (this.opts.stickyJoin && this.fitMemo && this.fitMemo.key === key) {
+      fits = this.fitMemo.fits && o.text.length + text.length < this.opts.maxLineChars * 3;
+    } else {
+      fits = this.opts.maxOpenChars
+        ? o.text.length < this.opts.maxOpenChars * (midFormula ? 2 : 1) && o.text.length + text.length < this.opts.maxLineChars * 3
+        : o.text.length + text.length < maxChars;
+      this.fitMemo = { key, fits };
+    }
     const joinable = Math.min(startMs, atMs) - o.endMs < gapLimit
-      && o.text.length + text.length < maxChars
+      && fits
       && (!/[.?!]$/.test(o.text) || carriesOn);
     if (!joinable) return null;
     if (carriesOn) return `${o.text.slice(0, -1)} ${text.replace(/^[A-Z]/, (c) => c.toLowerCase())}`;
@@ -570,7 +684,7 @@ export function protectContractions(text) {
   return text.replace(/\b[Ii]['\u2019](m|ll|d|ve)\b/gi, (_, tail) => CONTRACTIONS[tail.toLowerCase()] || `I'${tail}`);
 }
 export function restoreContractions(segments) {
-  const back = (t) => t.replace(/zqcontract(im|ill|id|ive)/g, (_, w) => `I\u2019${w.slice(1)}`).replace(/zqwordone/g, 'one');
+  const back = (t) => t.replace(/zqcontract(im|ill|id|ive)/g, (_, w) => `I\u2019${w.slice(1)}`).replace(/zqwordone/g, 'one').replace(/zqwordqty/g, 'quantity').replace(/zqwordi\b/g, 'I').replace(/zqw([a-z]+)qz/g, '$1').replace(/zqwordnot/g, 'not');
   return segments.map((s) => {
     if (s.type === 'text') return { ...s, text: back(s.text) };
     const out = { ...s };
@@ -634,6 +748,13 @@ export function demoteTrivialMath(segments) {
     const listed2 = latex.match(/^\s*\\infty\s*,\s*(?:\\quad\s*)?([a-zA-Z]|[a-zA-Z]\s*(?:[<>=]|\\[gln]eq?)\s*[^,]+)\s*$/);
     if (talk && listed2) return [{ type: 'text', text: 'infinity ' }, { ...s, latex: listed2[1], spoken: listed2[1] }];
     if (talk && listed) return [{ ...s, latex: listed[1], spoken: listed[1] }, { type: 'text', text: ' and infinity' }];
+    // A bare operator name is the word, not a formula ("has its minimum", "and so on" drawn
+    // as \min and three dots; real Chrome, 22 Dec).
+    const bare = latex.match(/^\s*\\(min|max|lim|sup|inf|det|gcd|ldots|cdots|dots|arg|deg|dim|ker)\s*$/) || (/^\s*\\operatorname\{tr\}\s*$/.test(latex) ? [latex, 'tr'] : null);
+    if (bare && talk) {
+      const WORDS = { min: 'minimum', max: 'maximum', lim: 'limit', sup: 'supremum', inf: 'infimum', det: 'determinant', tr: 'trace', gcd: 'gcd', ldots: 'and so on', cdots: 'and so on', dots: 'and so on', arg: 'argument', deg: 'degree', dim: 'dimension', ker: 'kernel' };
+      return { type: 'text', text: /^[a-z ,']+$/i.test((s.spoken || '').trim()) ? s.spoken : WORDS[bare[1]] };
+    }
     return PUNCT_MATH.test(latex) || (NUMBER_MATH.test(latex) && nounAfter) ? { type: 'text', text: s.spoken || latex } : s;
   });
 }

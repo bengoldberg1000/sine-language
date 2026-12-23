@@ -61,6 +61,8 @@ export function decideText(text, { contextText = '', contextSegments = [] } = {}
     // (the converter alone dropped the words).
     t = t.replace(new RegExp(`\\b(${TERM})\\s+(?:${MODAL}\\s+be|will be|would be|is always|is still|is now|stays|remains)\\s+(positive|negative|non-?negative|non-?zero)\\b`, 'g'), '$1 is $2');
     // "x turns out to be 3", "y is going to be 2x", "u works out to negative 4": also "=",
+    // "if g is positive I'm pointing the same way" (real Chrome, 22 Dec): the speaker's "I" is not i.
+    t = t.replace(new RegExp(`\\b(${TERM})\\s+is\\s+(positive|negative)(?=\\s+(?:I|zqcontract\\w+|zqwordi)\\b)`, 'g'), (m, v, s) => `${v} is ${s === 'positive' ? 'greater' : 'less'} than 0`);
     // but only when a number comes next ("x is going to be positive" stays talk).
     t = t.replace(new RegExp(`\\b(${TERM})\\s+(?:turns out to be|turned out to be|comes out to be|comes out to|came out to be|works out to be|works out to|ends up being|ended up being|is going to be|will be|would be|is given by|is just|is simply)\\s+(?=(?:negative |minus )?(?:\\d|zero\\b|one\\b|two\\b|three\\b|four\\b|five\\b|six\\b|seven\\b|eight\\b|nine\\b|ten\\b|pi\\b|half\\b))(?!(?:one|two|three|\\d+) of\\b|(?:one|1) more\\b|(?:one|1)\\s+(?:way|thing|step|case|point|side)\\b|\\S+ times as\\b)`, 'g'), '$1 equals ');
     t = t.replace(new RegExp(`\\b(${TERM})\\s+(?:can ?not|can['\u2019]t|does not|doesn['\u2019]t|will not|won['\u2019]t|should not|shouldn['\u2019]t|must not|is never|is not allowed to)\\s+(?:be\\s+)?(?:equal to|equals|equal)\\b`, 'g'), '$1 is not equal to');

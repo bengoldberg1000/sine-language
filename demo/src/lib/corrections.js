@@ -22,6 +22,7 @@
 // Cases: tools/corrections.mjs.
 
 const CUES = [
+  'now or sorry', 'or sorry', 'oh sorry', 'or i should say', 'or i mean',
   'i am sorry', "i'm sorry", 'i’m sorry', 'im sorry', 'sorry about that', 'sorry', 'excuse me', 'pardon me',
   'i mean', 'i meant', 'i meant to say', 'i should say', 'i should have said', 'that should be', 'it should be', 'that should say', 'make that',
   'no wait', 'oh wait', 'wait no', 'wait', 'no no', 'no sorry', 'oops', 'whoops', 'my bad', 'my mistake',
@@ -95,7 +96,9 @@ export function applySelfCorrections(text) {
       const small = SMALL.has(first) && (mathy(next) || next === 'a') && lower.slice(Math.max(0, bb - 3), bb + 1).includes(first);
       // "a" and "i" are letters when an operator follows ("a plus, I mean, a minus b").
       const letterAI = (first === 'a' || first === 'i') && (OP.has(next) || POW.has(next) || REL.has(next) || FN.has(next) || next === 'over' || next === 'sub' || next === 'to');
-      if (!small && !letterAI && (!mathy(first) || first === 'the' || first === 'to' || first === 'as' && !mathy(next))) continue;
+      // "the derivative of y prime, or sorry, the derivative of y": the same "the <math noun>" again.
+      const theNoun = first === 'the' && /^(derivative|integral|limit|sum|product|square|cube|log|logarithm|natural|absolute|determinant|inverse|transpose|gradient|partial|second|antiderivative)$/.test(next) && lower.slice(Math.max(0, bb - 7), bb + 1).includes(next);
+      if (!small && !letterAI && !theNoun && (!mathy(first) || first === 'the' || first === 'to' || first === 'as' && !mathy(next))) continue;
       // "x squared, sorry, x cubed": what came before the cue must be math too.
       let b = i - 1;
       while (b >= 0 && FILLER.test(lower[b])) b--;
