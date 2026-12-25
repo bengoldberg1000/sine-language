@@ -57,6 +57,14 @@ function kind(w) {
 }
 const mathy = (w) => !!kind(w) || MATHY.has(w);
 
+const CMPW = new Set('less greater bigger smaller larger'.split(' '));
+// A comparison, whole or cut short, then a clear cue, then a whole comparison.
+const CMP = '(?:less|greater|bigger|smaller|larger|more|fewer)';
+const RELFIX = new RegExp(
+  '\\b((?:is|are|was) )?((?:strictly |not )?(?:' + CMP + '(?: than)?(?: or equal to)?|equal(?: to)?|equals)),? '
+  + '(' + CUES.filter((c) => !WEAK.has(c)).map((c) => c.replace(/[’']/g, '[’\']')).join('|') + '),? '
+  + '(?=((?:is|are|was) )?(?:strictly |not )?(?:' + CMP + ' than|equal to|equals)\\b)', 'gi');
+
 // The cue starting at word i, as a count of words (0: none).
 function cueAt(lower, i) {
   for (const cue of CUES) {
@@ -75,6 +83,16 @@ export function applySelfCorrections(text) {
   let words = String(text).split(/\s+/).filter(Boolean);
   const corrections = [];
   if (words.length < 3) return { text: String(text), corrections };
+
+  // ---- 0: a comparison taken back ("x is less than, sorry, greater than 5", "is less, sorry, is equal to") ----
+  {
+    const joined = words.join(' ');
+    const fixed = joined.replace(RELFIX, (m, verb, _old, cue, verb2) => {
+      corrections.push({ dropped: m.trim(), cue: cue.toLowerCase() });
+      return verb2 ? '' : (verb || '');
+    });
+    if (fixed !== joined) words = fixed.split(/\s+/).filter(Boolean);
+  }
 
   // ---- 1 and 2: cue + repair ----
   for (let guard = 0; guard < 6; guard++) {
@@ -98,11 +116,13 @@ export function applySelfCorrections(text) {
       const letterAI = (first === 'a' || first === 'i') && (OP.has(next) || POW.has(next) || REL.has(next) || FN.has(next) || next === 'over' || next === 'sub' || next === 'to');
       // "the derivative of y prime, or sorry, the derivative of y": the same "the <math noun>" again.
       const theNoun = first === 'the' && /^(derivative|integral|limit|sum|product|square|cube|log|logarithm|natural|absolute|determinant|inverse|transpose|gradient|partial|second|antiderivative)$/.test(next) && lower.slice(Math.max(0, bb - 7), bb + 1).includes(next);
-      if (!small && !letterAI && !theNoun && (!mathy(first) || first === 'the' || first === 'to' || first === 'as' && !mathy(next))) continue;
+      // "a x squared plus b x, I mean, a x squared minus b x": the letter a, said again with the same word after it.
+      const aAgain = (first === 'a' || first === 'i') && mathy(next) && lower.slice(Math.max(0, bb - 7), bb).some((w, q, arr) => w === first && arr[q + 1] === next);
+      if (!small && !letterAI && !theNoun && !aAgain && (!mathy(first) || first === 'the' || first === 'to' || first === 'as' && !mathy(next))) continue;
       // "x squared, sorry, x cubed": what came before the cue must be math too.
       let b = i - 1;
       while (b >= 0 && FILLER.test(lower[b])) b--;
-      if (b < 0 || !mathy(lower[b])) continue;
+      if (b < 0 || !(mathy(lower[b]) || lower[b] === 'than' && CMPW.has(lower[b - 1]))) continue;
       // "... y is 2. So excuse me, x is ...": a new sentence that opens with small talk is not a repair.
       if (b !== i - 1 && /[.?!]$/.test(words[b])) continue;
       // Where does the repair start over? Nearest first, at most 8 words back,
@@ -112,10 +132,15 @@ export function applySelfCorrections(text) {
       // A power, an operator or a function name said right after one of its own kind replaces it
       // ("y cubed, I mean, squared", "b squared plus, sorry, minus 4ac"): look no further back.
       if ((k === 'pow' || k === 'op') && kind(lower[b]) === k) from = b;
-      for (let j = b; from < 0 && j >= Math.max(0, b - 7); j--) {
+      for (let j = b, found = from >= 0; !found && j >= Math.max(0, b - 7); j--) {
         if (/[.?!]$/.test(words[j]) && j !== b) break;
-        if (lower[j] === first) { from = j; break; }
-        if (!mathy(lower[j]) && !SMALL.has(lower[j]) && lower[j] !== 'a' && lower[j] !== 'i') break;
+        if (lower[j] === first) {
+          // The repair may start over further back than the nearest same word
+          // ("x squared plus 2x, sorry, x squared plus 3x"): where more of its words are said again, start there.
+          const same = lower[j + 1] === next && j + 1 < i && !!k;
+          if (from < 0) { from = j; if (same || !next || !k) found = true; } else if (same) { from = j; found = true; }
+        }
+        if (!mathy(lower[j]) && !SMALL.has(lower[j]) && !CMPW.has(lower[j]) && lower[j] !== 'a' && lower[j] !== 'i') break;
       }
       if (from < 0 && k && (!WEAK.has(cue) || ((k === 'op' || k === 'fn' || k === 'pow') && cue !== 'no'))) {
         // Same kind of word: a number for a number, cosine for sine, plus for minus.

@@ -61,19 +61,37 @@ const NOUN_LETTERS = { power: 'p', work: 'w', weight: 'w', heat: 'q', period: 't
   area: 'a', amount: 'a', 'final amount': 'a', limit: 'l', 'the limit': 'l', principal: 'p', region: 'rds', 'the region': 'rds',
   set: 'abcdefghsuvwxyz', number: 'abcdefghijklmnpqrstuvwxyz', perimeter: 'p', circumference: 'c', impulse: 'j' };
 const NOUN_LIST = Object.keys(NOUNS).sort((a, b) => b.split(' ').length - a.split(' ').length);
+const NOUN_PARTS = NOUN_LIST.map((n) => n.split(' '));
 // After "matrix a", these words show the a is the letter, not the article.
 const AFTER_LETTER = /^(and|or|is|was|equals|equal|times|transpose|inverse|plus|minus|over|then|has|have|which|that|of|so|squared|cubed|prime|sub|be|we|will|here|there|to|in|on|at|with|by|from|for|if|but|as|when|where|$)$/;
 
-function words(text) {
-  return String(text || '').toLowerCase().replace(/[^a-z0-9'\s]/g, ' ').split(/\s+/).filter(Boolean);
+// A caption line is read again on every tentative result, with the same lines
+// before it each time. The few most recent answers of the pure helpers below
+// are kept (frozen, so nothing can change them): same answers, less time.
+function remember(fn, size) {
+  const memo = new Map();
+  return (key) => {
+    let v = memo.get(key);
+    if (v === undefined) {
+      v = fn(key);
+      if (memo.size >= size) memo.delete(memo.keys().next().value);
+      memo.set(key, v);
+    }
+    return v;
+  };
 }
+const wordsOf = remember((text) => Object.freeze(text.toLowerCase().replace(/[^a-z0-9'\s]/g, ' ').split(/\s+/).filter(Boolean)), 12);
+function words(text) {
+  return wordsOf(String(text || ''));
+}
+const paddedWords = remember((text) => ` ${words(text).join(' ')} `, 12);
 
 // Letters the speaker names: Map(letter -> 'U' | 'L').
 export function namedLetters(text) {
   const w = words(text);
   const named = new Map();
   const isLetterAt = (i) => /^[a-z]$/.test(w[i] || '') && (w[i] !== 'a' || AFTER_LETTER.test(w[i + 1] || '')) && w[i] !== 'i';
-  const nounEndingAt = (i) => NOUN_LIST.find((n) => { const p = n.split(' '); return p.every((x, k) => w[i - p.length + 1 + k] === x); });
+  const nounEndingAt = (i) => NOUN_LIST.find((n, q) => { const p = NOUN_PARTS[q]; return p.every((x, k) => w[i - p.length + 1 + k] === x); });
   for (let i = 0; i < w.length; i++) {
     if (!isLetterAt(i)) continue;
     // "the tension T", "matrices A and B", "points A B and C"
@@ -82,6 +100,8 @@ export function namedLetters(text) {
     let noun = j >= 0 && j < i ? nounEndingAt(j) : null;
     // "to the power n" is an exponent, not the power P
     if (noun === 'power' && (w[j - 1] === 'to' || w[j - 2] === 'to' || w[j - 1] === 'nth')) noun = null;
+    // "3 x square y cube", "a square y" (a recognizer's "x squared y cubed"): a power said as "square" after a letter or number, not the square Y
+    if (noun === 'square' && /^(?:[a-z]|\d[\d.]*|\d+[a-z])$/.test(w[j - 1] || '') && w[j - 1] !== 'a' || noun === 'square' && w[j - 1] === 'a' && /^(?:plus|minus|times|over|equals|to|by|into|\d[\d.]*)$/.test(w[j - 2] || '')) noun = null;
     // "the line y equals x", "the point x equals 2": an equation, not a name
     if (noun && /^(line|point|points|set|region|square|ray|segment|angle|the region|function|the function)$/.test(noun) && (/^(equals|equal|dot|prime|squared|cubed|plus|minus|times|over|of|sub|to|bar|hat)$/.test(w[i + 1] || '') || (w[i + 1] === 'is' && /^(equal|less|greater|at)$/.test(w[i + 2] || '')))) noun = null;
     if (noun && j !== i - 1 && !/^(and|or)$/.test(w[i - 1]) && !/^[a-z]$/.test(w[i - 1])) noun = null;
@@ -135,7 +155,7 @@ const SUBJECT_WORDS = {
 };
 
 function wordScore(text, list) {
-  const t = ` ${words(text).join(' ')} `;
+  const t = paddedWords(String(text || ''));
   let n = 0;
   for (const p of list) if (t.includes(` ${p} `)) n++;
   return n;
@@ -231,7 +251,8 @@ const SCI_RUNS = new Set(['ma', 'mg', 'mgh', 'mv', 'mc', 'kq', 'qvb', 'hf', 'hc'
 SCI_RUNS.delete('cv'); // w = cv is as often a vector times a number
 const SCI_WEAK = new Set(['mv', 'mr', 'it', 'ba', 'pe', 'ke', 'fd', 'fv', 'iv', 'kt', 'mc', 'cv', 'rc', 'il', 'ir', 'gm']);
 
-function formulaSignals(latex) {
+const formulaSignals = remember((latex) => Object.freeze(formulaSignalsOf(latex)), 400);
+function formulaSignalsOf(latex) {
   const s = String(latex);
   const toks = tokenize(s);
   const sig = { la: 0, sci: 0, prob: 0, set: 0, geo: 0 };
@@ -631,15 +652,18 @@ export function linearAlgebraCapitals(latex) {
 
 // ---------- putting it together ----------
 
+const namedLettersOf = remember((text) => Object.freeze([...namedLetters(text)]), 6);
+const subjectScores = remember((text) => Object.freeze(Object.fromEntries(Object.entries(SUBJECT_WORDS).map(([k, list]) => [k, wordScore(text, list)]))), 6);
 // Context for one caption line: its words, and the few lines before it.
 export function capitalContext(text, pastTexts = [], pastLatex = []) {
   const past = pastTexts.join(' ');
   const all = `${past} ${text}`;
-  const named = new Map([...namedLetters(past), ...namedLetters(text)]);
+  const named = new Map([...namedLettersOf(past), ...namedLetters(text)]);
   const said = cues(all, UPPER_CUE);
   const lower = cues(text, LOWER_CUE);
   const subject = {};
-  for (const [k, list] of Object.entries(SUBJECT_WORDS)) subject[k] = wordScore(text, list) + 0.75 * wordScore(past, list);
+  const pastScore = subjectScores(past);
+  for (const [k, list] of Object.entries(SUBJECT_WORDS)) subject[k] = wordScore(text, list) + 0.75 * pastScore[k];
   for (const lx of pastLatex) { const f = formulaSignals(lx); for (const k of Object.keys(f)) subject[k] += 0.5 * Math.min(2, f[k]); }
   const chem = /\b(water|reactions?|calorimet\w*|moles?|molar|solutions?|grams?|beaker|aqueous|enthalpy|reactants?|products?|ice|melting|boiling|chemistry|chemical)\b/i.test(all);
   return { named, said, lower, subject, chem, sampleSpace: /\bsample space\b/i.test(all) };

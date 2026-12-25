@@ -171,6 +171,14 @@ export function repairMisheard(text, convert) {
     .replace(/\bdydx\b/gi, 'dy dx').replace(/\bdie (?=dx\b)/gi, 'dy ').replace(/\b(eats|eat to|e 2) the (?=(?:negative )?(?:\d*[a-z]|\d+)\b)/gi, 'e to the ')
     .replace(/\b([a-z]|\d+) 2 the (?=(?:negative )?(?:[a-z]|\d+(?:st|nd|rd|th)?)\b)/gi, '$1 to the ').replace(/\bl n (?=(?:of )?(?:\d*[a-z]|\d+)\b)/gi, 'ln ')
     .replace(/\b(square|cube) route\b/gi, '$1 root');
+  // Chrome glues two differentials into one word: "dxdt plus ax", "dxdy", "dudx" (letters that make no English word).
+  t = t.replace(/\bd([xytursvzqpw])d([xytursvz])\b/gi, 'd$1 d$2');
+  // "each of the power negative 2t" = e to the power; "m in versus b" = m inverse is b; "eight transpose a" = A transpose A;
+  // "the terminative d" = the determinant of d.
+  t = t.replace(/\beach of the power (?=(?:of )?(?:negative |minus )?(?:\d*[a-z]|\d+)\b)/gi, 'e to the power ')
+    .replace(/\b([a-z]) in versus (?=[a-z0-9]+\b)/gi, '$1 inverse is ')
+    .replace(/\b(?:eight|8) transpose\b/gi, 'A transpose')
+    .replace(/\b(?:the |de)?terminative (?:of )?(?=[a-z]\b)/gi, 'the determinant of ');
   // "from 0 do 1": bounds, "to" heard as "do".
   t = t.replace(/\b(from (?:negative |minus )?(?:\d+(?:\.\d+)?|[a-z]|pi|zero|one)) do (?=(?:negative |minus )?(?:\d|[a-z]\b|pi\b|one\b|two\b|infinity\b))/gi, '$1 to ');
   if (!convert) return t;
@@ -212,6 +220,20 @@ export function repairMisheard(text, convert) {
     if (/[A-Z]/.test(words[i].slice(1)) || CHEM_KEEP.has(w)) continue;
     // "our p h", "our pKa": a possessive before a chemistry quantity, not the letter r
     if (w === 'our' && /^(p|ph|pka|pkb|poh)$/i.test(words[i + 1] || '')) continue;
+    // "put all of our x values together": the speaker's "our", not the letter r (round 47)
+    if (w === 'our' && /^(of|all|get|put|move|combine|collect)$/.test(lower[i - 1] || '') && /^(values?|terms?|x's|y's)$/.test(lower[i + 2] || '')) continue;
+    // "linearity in row 1", "subtract row 1 from row 2", "times row 1": a row of a matrix, not rho (real Chrome, 18.06 lecture 20)
+    // "read the second row 145" (round 53)
+    if (w === 'row' && /^(first|second|third|fourth|last|next|top|bottom|each|every)$/.test(lower[i - 1] || '')) continue;
+    if (w === 'row' && /^(one|two|three|four|\d)$/.test(lower[i + 1] || '') && (/^(in|of|from|to|on|times|subtract|add|and|swap|exchange|multiply)$/.test(lower[i - 1] || '') || lower.some((x) => /^(matrix|pivot|column|columns|elimination|rows|determinant)$/.test(x)))) continue;
+    // "the area of a square is s squared", "about a square": the shape (high school lessons, round 37)
+    // "we put a square around 6y": the shape drawn on the board (round 42)
+    if (w === 'square' && /^(a|the|this|that)$/.test(lower[i - 1] || '') && /^(around|round|up)$/.test(lower[i + 1] || '')) continue;
+    if (w === 'square' && lower[i - 1] === 'a' && /^(of|about|in|for|inside|on)$/.test(lower[i - 2] || '') && !/^(plus|minus|times|over|root)$/.test(lower[i + 1] || '')) continue;
+    // "divide that by 29 minus 33 do you get": a question, not du (high school lessons, round 39)
+    // "0.012 do that in your calculator": an instruction, not du (round 41)
+    if (w === 'do' && /^(that|this|it|the|a|we|they|not|is|here|now|so|next|first)$/.test(lower[i + 1] || '') && !/^d[xyut]$/.test(lower[i + 2] || '')) continue;
+    if (w === 'do' && lower[i + 1] === 'you' && /^(get|have|see|know|think|want|remember|mean|need|notice|agree|understand|do|multiply|divide|add|subtract)$/.test(lower[i + 2] || '')) continue;
     let known = Object.prototype.hasOwnProperty.call(KNOWN, w) ? KNOWN[w] : null;
     // "3 decks minus 5": a differential only where calculus is being said; otherwise the letter.
     if (known && /^d[xyu]$/.test(known) && w !== 'do' && w !== 'due' && !lower.some((x) => CALCULUS_WORD.test(x))) known = known[1];

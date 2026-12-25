@@ -39,13 +39,28 @@ const KEEP = new Set(('height width length depth radius a an the is are was were
 const KNOWN = new Set([...TARGETS, ...'cos sin tan sec csc cot square cube natural point percent degrees degree quantity parenthesis paren open close bracket matrix vector determinant transpose inverse dot cross mod choose given union intersect subset element probability mean variance deviation function variable constant fraction numerator denominator exponent base radius area volume zero'.split(' '),
   // all-areas vocabulary (grammar v1.23, docs/all-math-map.md): words that carry the notation, never mishearings
   ...'onto under residue projection isomorphic homeomorphic subgroup normal converges divides complement cardinality conjugate supremum infimum ceiling floor reciprocal interval image preimage negation implies modulus symmetric cyclic dihedral transform'.split(' '),
+  // what is done to a formula ("multiply by 3 and add 1" was drawn as 3n_1: "and add" sounds like n)
+  ...'add adds adding added subtract subtracts multiply multiplies divide divides'.split(' '),
   // physics quantity subscripts and names (src/converters/physics.js): F net, R equivalent, Q enclosed, v escape, the emf
   ...'net average avg enclosed enc equivalent initial final escape esc beat gravity cold hot rms emf maximum max minimum min hat bar direction commutator naught'.split(' '),
   // chemistry vocabulary (src/converters/chemistry.js): words that carry the notation
   ...'per our your joule joules kilojoule kilojoules kelvin liter liters litre litres coulomb coulombs volt volts gram grams torr rate law half life naught nought cell cathode anode concentration equilibrium aqueous solid liquid gas molar molarity hydronium hydroxide ion ions yields produces arrow reaction reactants products sys surr univ rxn rev reversible universe system surroundings formation standard partial pressure total activation electrons electron moles mole initial original kelvin atm sodium chloride zinc copper iron silver calcium lithium magnesium aluminum potassium carbon nitrogen oxygen hydrogen uranium base acid poh pka pkb pkw orbital orbitals octahedral'.split(' ')]);
 
 // Rough sound of a word: consonant skeleton, with a mark for a leading vowel.
+// (Both sound functions are asked the same words again on every tentative
+// result, so their answers are remembered: same answers, a fraction of the time.)
+const KEY_MEMO = new Map();
 export function soundKey(word) {
+  const asked = String(word);
+  let key = KEY_MEMO.get(asked);
+  if (key === undefined) {
+    key = soundKeyOf(asked);
+    if (KEY_MEMO.size > 20000) KEY_MEMO.clear();
+    KEY_MEMO.set(asked, key);
+  }
+  return key;
+}
+function soundKeyOf(word) {
   let w = String(word).toLowerCase().replace(/[^a-z]/g, '');
   if (!w) return '';
   w = w.replace(/^kn/, 'n').replace(/^wr/, 'r').replace(/^ps/, 's').replace(/gn/g, 'n').replace(/mb$/, 'm').replace(/ght/g, 't').replace(/gh/g, '')
@@ -60,7 +75,19 @@ export function soundKey(word) {
 const NEAR = ['dt0', 'bp', 'sz', 'kg', 'fv', 'mn', 'lr'];
 const near = (a, b) => NEAR.some((g) => g.includes(a) && g.includes(b));
 // Edit distance on sound keys; similar sounds (d/t/th, b/p, ...) cost half.
+const DIST_MEMO = new Map();
 export function soundDistance(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return soundDistanceOf(a, b);
+  const asked = `${a}|${b}`;
+  let d = DIST_MEMO.get(asked);
+  if (d === undefined) {
+    d = soundDistanceOf(a, b);
+    if (DIST_MEMO.size > 50000) DIST_MEMO.clear();
+    DIST_MEMO.set(asked, d);
+  }
+  return d;
+}
+function soundDistanceOf(a, b) {
   const m = a.length, n = b.length;
   const d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
   for (let j = 1; j <= n; j++) d[0][j] = j;

@@ -260,7 +260,7 @@ export function chemRewrite(text, put, { thermoGate } = {}) {
   t = t.replace(/\be not\b(?= (minus|plus|equals|is|cell|of|for|over|times)\b| *$)/gi, 'e naught').replace(/(\b(equals|minus|plus|is) )e not\b/gi, '$1e naught');
   // "delta g will be less than 0"
   t = t.replace(/\b(?:will be|is going to be|would be|has to be|must be) (less|greater) than\b/gi, 'is $1 than');
-  t = t.replace(/\b(?:is|will be|is going to be|would be) (?:a |much |a lot )?(bigger|larger|greater|smaller) (?:number |value )?than\b/gi, (m, w) => `is ${/smaller/i.test(w) ? 'less' : 'greater'} than`);
+  t = t.replace(/\b(?:is|will be|is going to be|would be) (?:a |much |a lot )?(bigger|larger|greater|smaller) (?:number |value )?than\b(?= (?:\d|[a-z]\b|zqslot|negative|minus|zero|one\b|capital))/gi, (m, w) => `is ${/smaller/i.test(w) ? 'less' : 'greater'} than`);
   t = t.replace(/\b(going to|goes to|yields|forms|gives) (?:an |the )intermediate(?:,)? (?=[a-z] )/gi, '$1 ');
   // "at p H 7", "a p H of 4.5": a pH value is pH = 7
   t = t.replace(/\s+/g, ' ').replace(/(?:\b(?:a|the) )?(zqslot[a-z]) (?:of )?(\d+(?:\.\d+)?|\d+ point \d+)(?= *$| (?:solution|buffer|and|so|or|then|which|at|in)\b)/g, (m, a, n) => (/^p(H|OH)$/.test(L(a)) ? ` ${a} equals ${n}` : m));
@@ -472,7 +472,11 @@ export function chemRewrite(text, put, { thermoGate } = {}) {
       if (STATE[a]) { out.push(putSp(`${sym}(${STATE[a]})`)); i++; continue; }
     }
     // spelled species (2+ parts, a charge, or a two-letter element)
-    const s = spelled(tok, i, { chem: true });
+    let s = spelled(tok, i, { chem: true });
+    // One letter with a charge right after "over", "divided by", "times" or "to the" is algebra
+    // ("r to the n plus 2 over n plus 2" in a lecture that also says "concentration"), not an ion.
+    if (s && s.charge && s.parts.length === 1 && s.parts[0].el && s.parts[0].el.length === 1 && i > 0
+        && (/^(over|by|times)$/.test(low(tok[i - 1])) || (low(tok[i - 1]) === 'the' && i > 1 && low(tok[i - 2]) === 'to'))) s = null;
     // letter pairs with no count are formulas only when well known ("H A", "C O"; not "n F", "R T", "P V")
     const bare = s && !s.charge && s.parts.every((p) => p.el && p.el.length === 1);
     const pair = bare && s.parts.length === 2 && !PAIRS.has(s.parts.map((p) => p.el).join(''));

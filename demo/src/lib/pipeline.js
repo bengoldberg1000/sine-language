@@ -74,8 +74,115 @@ const DERIVATIVE_BY = new RegExp(
   `((?:d|partial|del)${DERIV_POWER}(?: ${DERIV_VAR})?) by ` +
   `((?:d|partial|del) ${DERIV_VAR}\\b)`, 'gi');
 
+const SMALL_NUMBER = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
+const TENS_NUMBER = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+const I_VERB = "am|was|do|did|don't|didn't|have|had|haven't|can|can't|could|would|will|won't|should|might|must|need|needed|want|wanted|know|knew|think|thought|mean|meant|get|got|see|saw|say|said|read|use|used|like|love|hope|guess|bet|just|always|never|also|really|actually|still|already|only|went|go|take|took|put|write|wrote|call|called|tell|told|ask|asked|gave|give|made|make|start|started|try|tried|added|add|multiply|multiplied|divide|divided|subtract|subtracted|spent|bought|paid|forgot|remember|understand|believe|wonder|promise|noticed|notice|picked|pick|chose|choose|look|looked|find|found|end|ended|wind|keep|kept|let|feel|felt|heard|hear|drew|draw|plug|plugged|move|moved|change|changed|come|came|work|worked|showed|show|talked|talk|mentioned|set|leave|left|said|now|almost|better|distribute|distributed|eliminate|eliminated|traded|remove|removed|taught|convert|converted|combine|combined|simplify|simplified|cancel|canceled|solve|solved|show|showed|learned|teach|is"; // "is" never follows the letter i in talk the recognizer writes this way ("so i is")... kept last on purpose
+function spokenStyleText(text) {
+  let t = text;
+  // "muhammad and i are talking", a stuttered "i i see him", lower-case "ap music theory", "sixteen ninetieths"
+  t = t.replace(/\b([a-z]{3,}) and i (?=are\b|were\b)/g, '$1 and zqwordi ');
+  t = t.replace(/\bi i (?=[a-z]{2,})/g, 'I ');
+  t = t.replace(/\b(my|an|the|in|for|your|his|her) ap (?=music|calculus|calc\b|statistics|stats\b|physics|chemistry|biology|class|classes|exam|test|course|courses|students?)/g, '$1 AP ');
+  t = t.replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?: (one|two|three|four|five|six|seven|eight|nine))? (thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth|hundredth)s?\b/gi, '$1 $2 over $3zqnth').replace(/\b((?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)) (thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth)s?\b/gi, '$1 over $2zqnth').replace(/ {2,}/g, ' ').replace(/(thirt|fort|fift|sixt|sevent|eight|ninet)iethzqnth/gi, '$1y').replace(/hundredthzqnth/gi, 'one hundred');
+  t = t.replace(/(\b(?:in|since|by|until|year|of|from|around|and) )?\bnineteen (thirty|forty|fifty|sixty|seventy|eighty|ninety)(?: (one|two|three|four|five|six|seven|eight|nine))?\b(?! (?:hundred|thousand|percent|degrees?|over|times|plus|minus)\b)/gi, (m, lead, tens, unit) => (!lead && !unit) ? m : (lead || '') + String(1900 + { thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 }[tens.toLowerCase()] + (unit ? SMALL_NUMBER[unit.toLowerCase()] : 0)));
+  // "not three thirty one eighty": two angles said in a row
+  t = t.replace(/\bnot (\w+ (?:ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)) (one|two|three) (ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b/gi, (m, a, h, tens) => `not ${a}, ${{ one: 1, two: 2, three: 3 }[h.toLowerCase()] * 100 + { ten: 10, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 }[tens.toLowerCase()]}`);
+  // "a hundred and four", "two hundred six", "one hundred and ninety five" -> 104, 206, 195
+  t = t.replace(/\b(a|one|two|three|four|five|six|seven|eight|nine) hundred(?: and)?(?: (twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))?(?:[ -](one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen))?\b(?! hundred| thousand)/gi, (m, h, tens, unit) => {
+    if (!tens && !unit && !/ and$/i.test(m) && /^a$/i.test(h)) return m; // "a hundred" alone stays words
+    const n = (/^a$/i.test(h) ? 1 : SMALL_NUMBER[h.toLowerCase()]) * 100 + (tens ? TENS_NUMBER[tens.toLowerCase()] : 0) + (unit ? SMALL_NUMBER[unit.toLowerCase()] : 0);
+    return String(n);
+  });
+  // "x equaling one sixty": a spelled-out way of saying equals
+  t = t.replace(/\b(equaling|equalling)\b/gi, 'equals');
+  // everyday hundreds: "x equals one sixty", "the cube root of one twenty five", "six fifty times
+  // the sine of forty eight", "one oh eight point nine". Only after a word that takes a number.
+  const UNIT = 'one|two|three|four|five|six|seven|eight|nine';
+  const TENS = 'twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety';
+  t = t.replace(new RegExp(`\\b(equals?|equal to|is|was|of|over|times|by|minus|plus|negative|multiply|divide|with|and|or|get|gives?|to|from|at|number|page|problem|exercise|that's|it's|sine|cosine|tangent|not) (${UNIT}) (?:(${TENS})(?: (${UNIT}))?|oh (${UNIT}))\\b(?! (?:hundred|thousand|percent|x\\b|point (?:${UNIT}) (?:${UNIT}|oh|zero) (?:${UNIT}|oh|zero) (?:${UNIT}|oh|zero)))`, 'gi'), (m, lead, h, tens, unit, ohUnit) => {
+    if (/^(and|or|to|from|by|with|at)$/i.test(lead) && !/\b(point|equals?|degrees?|root|sine|cosine|tangent|over|times)\b/i.test(t)) return m;
+    const n = SMALL_NUMBER[h.toLowerCase()] * 100 + (tens ? TENS_NUMBER[tens.toLowerCase()] + (unit ? SMALL_NUMBER[unit.toLowerCase()] : 0) : SMALL_NUMBER[ohUnit.toLowerCase()]);
+    return `${lead} ${n}`;
+  });
+  t = t.replace(new RegExp(`(^|\\b(?:so|do|multiply|if I do|i do|I do) )(${UNIT}) (${TENS})(?: (${UNIT}))?(?= (?:times|over|plus|minus|divided by) )`, 'gi'), (m, lead, h, tens, unit) => `${lead}${SMALL_NUMBER[h.toLowerCase()] * 100 + TENS_NUMBER[tens.toLowerCase()] + (unit ? SMALL_NUMBER[unit.toLowerCase()] : 0)}`);
+  // spoken decimals: "point five oh x", "point twenty five", "one point thirty five", "zero point two five"
+  t = t.replace(new RegExp(`(?:\\b(zero|oh|${UNIT}|ten|eleven|twelve|(?:${TENS})(?: (?:${UNIT}))?|\\d+) )?\\bpoint ((?:(?:oh|zero|${UNIT}|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:${TENS})(?: (?:${UNIT}))?)(?: |\\b))+)`, 'gi'), (m, whole, frac, at) => {
+    const toks = frac.trim().toLowerCase().split(/\s+/);
+    const before = t.slice(Math.max(0, at - 12), at).toLowerCase();
+    // "the point two comma three", "at the point one": a point on a graph, left to the grammar
+    if (!whole && toks.length === 1 && /\b(the|a|this|that|each|every|which|what) $/.test(before)) return m;
+    let digits = '';
+    for (let k = 0; k < toks.length; k++) {
+      const w = toks[k];
+      if (w === 'oh' || w === 'zero') digits += '0';
+      else if (TENS_NUMBER[w]) { const u = SMALL_NUMBER[toks[k + 1]] < 10 ? SMALL_NUMBER[toks[k + 1]] : null; digits += String(TENS_NUMBER[w] + (u || 0)); if (u) k++; }
+      else digits += String(SMALL_NUMBER[w]);
+    }
+    let w = '0';
+    if (whole) { const lw = whole.toLowerCase(); w = /^\d+$/.test(lw) ? lw : (lw === 'oh' || lw === 'zero') ? '0' : String(lw.split(' ').reduce((a, x) => a + (TENS_NUMBER[x] || SMALL_NUMBER[x] || 0), 0)); }
+    return `${w}.${digits}${/\s$/.test(m) ? ' ' : ''}`;
+  });
+  // angles the free recognizer writes in words: "pi fifteenths minus two pi thirds", "ten pi fifteenths"
+  const NTH = { sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, twelfth: 12, fifteenth: 15, sixteenth: 16, eighteenth: 18, twentieth: 20, 'twenty fourth': 24 };
+  t = t.replace(/\bpi (twenty fourth|sixth|seventh|eighth|ninth|tenth|twelfth|fifteenth|sixteenth|eighteenth|twentieth)s?\b/gi, (m, o) => `pi over ${NTH[o.toLowerCase()]}`);
+  // "mister hann", "okie dok": talk
+  t = t.replace(/\b(mister|missus|miss) ([a-z]{2,})\b/g, (m, h, n) => `zqw${h}qz zqw${n}qz`);
+  t = t.replace(/\boki?e?y? ?dok(?:e|ey|ie)?\b/gi, 'zqwokayqz');
+  t = t.replace(/\b(the|your|my|their) degrees? (?=are|is|of)\b/gi, (m, d) => `zqw${d.toLowerCase()}qz zqwdegreesqz `);
+  // Chrome writes numbers from ten up as digits, and the rules below expect that: "in minus
+  // eleven equals zero", "forty nine times two", "x plus twenty". One to nine become digits only
+  // beside an operation word ("x plus nine", "three times four"); "one" in talk stays a word.
+  const TEEN = { ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
+  t = t.replace(new RegExp(`\\b(${TENS})(?:[ -](${UNIT}))?\\b(?! hundred)`, 'gi'), (m, tens, unit) => String(TENS_NUMBER[tens.toLowerCase()] + (unit ? SMALL_NUMBER[unit.toLowerCase()] : 0)));
+  t = t.replace(/\b(ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)\b(?! hundred)/gi, (m) => String(TEEN[m.toLowerCase()]));
+  const OPWORD = 'plus|minus|times|over|equals?|negative|positive|divided by|multiplied by|take away';
+  for (let pass = 0; pass < 2; pass++) {
+    t = t.replace(new RegExp(`\\b(${OPWORD}|\\d+ and) (zero|two|three|four|five|six|seven|eight|nine)\\b(?! hundred| thousand| (?:of them|ways|things|times a|people|students|more|other))`, 'gi'), (m, op, n) => `${op} ${n.toLowerCase() === 'zero' ? 0 : SMALL_NUMBER[n.toLowerCase()]}`);
+    t = t.replace(new RegExp(`\\b(zero|two|three|four|five|six|seven|eight|nine) (?=(?:${OPWORD}|squared|cubed|x|y|n|pi|point \\d)\\b)`, 'gi'), (m, n) => `${n.toLowerCase() === 'zero' ? 0 : SMALL_NUMBER[n.toLowerCase()]} `);
+  }
+  // a year: "in nineteen eighty nine" is 1989, not 19, 89; "your half angle"; a doubled article "a a fraction"
+  t = t.replace(/\b(your|the|a|this|that|our) half angle\b/gi, '$1 zqwhalfqz angle');
+  t = t.replace(/\b(up|have|got|get|is|it's|write|as|with|make) a a (?=[a-z]{3,})/gi, '$1 a ');
+  // lower-case "tv", "t shirt"; a hummed "mm" / "mhm" is not m times m
+  t = t.replace(/\b(on|the|a|your|my|watch(?:ing)?) tv\b/g, '$1 TV').replace(/\bt shirts?\b/g, (m) => `T-${m.slice(2)}`);
+  t = t.replace(/(^|[.?!,] |\b(?:yeah|okay|ok|so|well|and) )(mm+|mhm+|mm hmm|uh huh)(?= |$)/gi, (m, pre, w) => `${pre}zqw${w.toLowerCase().replace(/ /g, '')}qz`);
+  // "two square root of thirty four the cis of what": the question is not the angle; "square roots of three"
+  t = t.replace(/\b(?:the )?(cis|cyst|sis) of what\b(?! is)/gi, 'zqwcisqz of what');
+  t = t.replace(/\bsquare roots of (?=\w)/gi, 'square root of ');
+  // "fourteen thousand seven hundred ninety five dollars and eleven cents", "twelve thousand"
+  t = t.replace(/\b(\d{1,3}|two|three|four|five|six|seven|eight|nine) thousand(?: (?:and )?(\d{1,3}|two|three|four|five|six|seven|eight|nine))?\b(?! (?:\w+ )?hundred)/gi, (m, k, rest) => String((/^\d+$/.test(k) ? Number(k) : SMALL_NUMBER[k.toLowerCase()]) * 1000 + (rest ? (/^\d+$/.test(rest) ? Number(rest) : SMALL_NUMBER[rest.toLowerCase()]) : 0)));
+  t = t.replace(/\b(\d+) dollars and (\d{1,2}) cents\b/gi, (m, d, c) => `$${d}.${c.padStart(2, '0')}`);
+  // "negative seven times positive five is negative 35": the said plus sign is not written
+  t = t.replace(/\b(times|multiplied by|divided by|by) positive (?=\d|one\b|[a-z]\b)/gi, '$1 ');
+  // factor pairs read as a list: "1 times 12 2 times 6 and 3 times 4"
+  t = t.replace(/\b(\d+|one) times (\d+) (?=(?:and )?\d+ times \d+\b)/gi, '$1 times $2, ');
+  // stutters the free recognizer writes down as heard: "dw d dt";
+  // "sine a pi over two" is sine of pi over two
+  t = t.replace(/\b(d[a-z]) d (d[a-z])\b/g, '$1 $2');
+  // "partial partial z partial y", "partial w p partial x": a stuttered start of a partial
+  // derivative ("partial partial x of f" is the operator and stays)
+  t = t.replace(/\bpartial partial (?=[a-z] partial [a-z]\b)/gi, 'partial ').replace(/\bpartial ([a-z]) [pb] partial (?=[a-z]\b)/gi, 'partial $1 partial ');
+  // "two time three is six"
+  t = t.replace(/\b(\d+|two|three|four|five|six|seven|eight|nine) time (?=(?:\d+|one|two|three|four|five|six|seven|eight|nine) (?:is|equals?|gives)\b)/gi, '$1 times ');
+  t = t.replace(/\b(sine|cosine|tangent|secant|cosecant|cotangent) a (?=(?:\d+ )?pi\b)/gi, '$1 of ');
+  // entries of a vector read in a row: "3 over under root 11 1 over under root 11 and 1 over under root 11"
+  t = t.replace(/\b((?:\d+|one) over (?:under |square )?root (?:of )?\d+) (?=(?:and )?(?:minus |negative )?(?:\d+|one) over (?:under |square )?root\b)/gi, '$1, ');
+  // the speaker's "i" written small: only before a verb or after a joining word, never beside math
+  if (/\bi\b/.test(t) && !/\bI\b/.test(t)) {
+    const MATHY = '(?! (?:squared|cubed|times|plus|minus|equals?|hat|sub|over|theta|omega|pi|x|y|z|t|j|k|to the|is equal|is the (?:imaginary|square))\\b)';
+    t = t.replace(new RegExp(`\\bi(?= (?:${I_VERB})\\b)${MATHY}`, 'g'), 'I');
+    t = t.replace(new RegExp(`\\b(if|when|as|so|and|but|that|what|should|would|could|did|do|can|am|because|then|now|well|how|where|why|since|before|after|while|until|whatever|like|than|here|there|didn't|don't|aren't|wasn't|isn't|haven't|won't|can't|couldn't|shouldn't|wouldn't) i\\b${MATHY}(?! is\\b)`, 'g'), '$1 I');
+    t = t.replace(/\bi'(m|ll|ve|d)\b/g, "I'$1");
+    t = t.replace(/\b(didn't|don't|aren't|wasn't|isn't|haven't|won't|can't|couldn't|shouldn't|wouldn't|did|do|have|should|could|would|can|am) i\b(?= (?:[a-z] (?:equals?|is)\b|[a-z]{2,}))/g, '$1 I,');
+  }
+  return t;
+}
+
 export function fixChromeText(text) {
   let t = String(text);
+  // The free on-device recognizer (and Whisper) write everything in lower case and spell
+  // numbers out: "when i read for two hours", "gives me a hundred and four".
+  t = spokenStyleText(t);
   // Apple's recognizer hears "with respect to x" as "with back to x" / "puts back to x".
   t = t.replace(/\b(?:with|puts|with a) back to (?=(?:the )?(?:[a-zA-Z]|first|second|third|variable)\b)/gi, 'with respect to ');
   // Decimals written half in words (Apple): "0.one", "3. one", ".one", "+one", ".01".
@@ -83,6 +190,8 @@ export function fixChromeText(text) {
   t = t.replace(/(\d)\.\s?(zero|one|two|three|four|five|six|seven|eight|nine)\b/g, (m, d, w) => `${d}.${DIGIT[w]}`);
   t = t.replace(/(^|\s)\.(zero|one|two|three|four|five|six|seven|eight|nine)\b/g, (m, a, w) => `${a}0.${DIGIT[w]}`);
   t = t.replace(/\+(zero|one|two|three|four|five|six|seven|eight|nine)\b/g, (m, w) => `+ ${DIGIT[w]}`);
+  // "21" + ".5 joules": Chrome cut a number at its decimal point (round 11).
+  t = t.replace(/\b(\d+) \.(\d+)\b/g, '$1.$2');
   t = t.replace(/(^|\s)\.(\d+)\b/g, '$10.$2');
   // Spellings of epsilon that are no English word: "Esilon", "epsalon", "subsalon".
   t = t.replace(/\b(?:e|ep|eb|ab|sub|ebb)s[aeiu]l[aou]n\b/gi, 'epsilon');
@@ -146,6 +255,406 @@ export function fixChromeText(text) {
   t = t.replace(/\b(had|has|have|ought) to be (?=(?:minus|negative)\b)/gi, '$1 to zqwbeqz ');
   t = t.replace(/\b(\d+|two|three|four|five) eye\b(?= (?:more|less|to|from|and|times|\+|plus|minus))/gi, '$1 I');
   t = t.replace(/\blambd\b/gi, 'lambda');
+  // Round 8 (MIT 18.02 lecture 9): "have to be a and b not X and Y": "not" is the word (it drew
+  // b naught), and "a" beside "and b" is the letter.
+  // ("P of not A or B" stays an event.)
+  t = t.replace(/(?<!\b[pP] of )\bnot (?=[a-zA-Z] (?:and|or) [a-zA-Z]\b)/g, 'zqwordnot ');
+  t = t.replace(/\b(for|be|find|are|is|of|call them|coefficients?|constants?|unknowns?|numbers?) a (and|or) (?=[b-df-hj-z]\b)/g, '$1 A $2 ');
+  // Round 9 (MIT 6.041 lecture 15): "T1 crime" is T1 prime; "a person process" is Poisson;
+  // "the case arrival" is the k-th arrival.
+  t = t.replace(/\b([A-Za-z]\d|[A-Za-z] (?:sub )?\d) crime\b/g, '$1 prime');
+  t = t.replace(/\b(a|the|this|that|in a|of a) person (process|processes|distribution|random variable)\b/gi, '$1 Poisson $2');
+  t = t.replace(/\bthe case (arrival|success|toss|trial|term|time)\b/gi, 'the kth $1');
+  // Round 10 (MIT 6.041 lecture 15): "twice as many", "you double lambda", "there is at least one
+  // arrival", "an interval of length delta" are talk; they drew 2, 2 lambda, >= 1 and |delta|.
+  t = t.replace(/\btwice (?=as\b)/gi, 'zqwtwiceqz ');
+  t = t.replace(/\b(you|we|i|to|they) double (?=[a-z]+\b(?! (?:you|we) get\b))/gi, '$1 zqwdoubleqz ');
+  // "n is at least 30 people" says something about n: that one is >=.
+  t = t.replace(/(?<!\b(?:[b-zB-Z]|alpha|beta|gamma|delta|epsilon|theta|lambda|mu|sigma|omega|phi|rho) )\b(is|are|was|were|be|have|has|had|get|gets|catch|find|need|needs|with|of|having) at least (one|two|three|four|five|a|\d+) (?=(?!times|plus|minus|over|squared|cubed|half|third|point|percent|and|or|is|to)[a-z]{4,}\b)/gi, '$1 zqwatqz zqwleastqz $2 ');
+  t = t.replace(/\bof length (?=(?:[a-z]|\d+(?:\.\d+)?|delta|epsilon|pi|one|two|three|four|five|six|seven|eight|nine|ten)\b(?! (?:plus|minus|times|over|squared)))/gi, 'of zqwlengthqz ');
+  // Round 11 (MIT 18.06 lecture 10, 8.01 lecture 15): "rho reduction" is row reduction; "our
+  // dimensional" is r dimensional; "the rank is too" is 2; "one half and one V1 squared" is
+  // one half m 1 v 1 squared; "21" + ".5 joules" is 21.5; "M2 twice the mass" and "not three" are talk.
+  t = t.replace(/\brho (?=(?:reductions?|reduced|space|spaces|echelon|operations?|vectors?|rank|exchanges?|picture)\b)/gi, 'row ');
+  t = t.replace(/\bour (?=dimensional\b)/gi, 'r ');
+  t = t.replace(/\b(rank|dimension|nullity|answer) is too(?= (?:and|so|but|because|therefore)\b|$)/gi, '$1 is 2');
+  t = t.replace(/\b(one[- ]half|a half|half) and (one|two|1|2)(?= [vV] ?(?:\d|one|two|sub)\b)/g, (m, h, n) => `${h} m ${/one|1/.test(n) ? 1 : 2}`);
+  // "twice the integral of ...", "twice the square root of x" is a factor of 2, not talk.
+  t = t.replace(/\btwice (?=(?:the|that|this|its|what|his|her|my|your)\b(?! (?:(?:double|triple|line|surface|definite|partial|second|first|square|cube|natural|absolute|dot|cross) )?(?:integral|root|sum of|sum from|sine?|cosine|cos|tangent|tan|secant|log|logarithm|derivative|value of|quantity|limit|product of)\b))/gi, 'zqwtwiceqz ');
+  // ("x is not 5 and", "f of x is not 0" say what x is: those stay a crossed-out equals sign.)
+  t = t.replace(/(?<!\b(?:[b-zB-Z]|alpha|beta|gamma|delta|epsilon|theta|lambda|mu|sigma|omega|phi|rho) is )\bnot (?=(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b(?: (?:and|so|but|or|because|okay)\b|$))/g, 'zqwordnot ');
+  // Round 12 (MIT 18.02 lecture 30): "y-axis" drew y minus axis; "parallel to Z axis" and "the same
+  // way as in 2D" are talk (drew a parallel sign and a sum); Chrome glues "yzdx"; "f sub x should
+  // be 2xy" is f_x = 2xy.
+  t = t.replace(/\b([xyztXYZT])-(axis|axes)\b/g, (m, v, w) => `zqw${v.toLowerCase()}qz ${w}`);
+  t = t.replace(/\b([xyztXYZT])-(plane|direction|coordinates?|component|intercepts?)\b/g, '$1 $2');
+  t = t.replace(/\b(?:(the|a) )?([xyzXYZ]{2})-(plane|coordinates?)\b/g, (m, a, v, w) => `${a ? `zqw${a}qz ` : ''}${v} ${w}`);
+  t = t.replace(/\b(line|surface|double|triple) integral integral of\b/gi, '$1 integral of');
+  t = t.replace(/\bparallel (?=to (?:the )?(?:[xyzXYZ]|zqw[xyz]qz)[- ]?(?:axis|axes|plane|direction)\b)/gi, 'zqwparallelqz ');
+  t = t.replace(/\b(the|that|this|exact) same (?=(?:way|idea|kind|story|method|argument|reason) (?!of\b))/gi, '$1 zqwsameqz ');
+  t = t.replace(/\b(\d{0,2})([xyzuvwr]{1,3})d([xyzrt])\b/g, (m, n, v, d) => `${n ? n + ' ' : ''}${v.split('').join(' ')} d${d}`);
+  t = t.replace(/\b(?:(?:and|so) )?([a-zA-Z]) sub ([a-zA-Z]) should be\b/g, 'and $1 sub $2 equals').replace(/^and (?=[a-zA-Z] sub [a-zA-Z] equals)/, '');
+  // Round 12 (MIT 6.041 lecture 20): "21 and the half" is 21 and a half; "in the range 20 to 30" is
+  // talk (drew 20 : 30); "and see what we get" drew c.
+  t = t.replace(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten) and the half\b/gi, '$1 and a half');
+  t = t.replace(/\b(range|ranges|anywhere from|somewhere from) (\d+(?:\.\d+)?) to (?=\d)/gi, '$1 $2 zqwtoqz ');
+  t = t.replace(/\b(and|to|we|you|will|can|let's|let us|just|i) see (?=(?:what|how|that|if|why|whether|where|which)\b)/gi, '$1 zqwseeqz ');
+  // Round 13 (MIT 18.02 lecture 3, 18.06 lecture 25, 8.01 lecture 27): Chrome glues "x2x3"; "you one
+  // U2" is u1 u2; "if a vector is complex" is the article; "I transpose so" is the speaker; "which
+  // I can integrate from" is talk.
+  t = t.replace(/\b([xyuvw])(\d)\1(\d)\b/g, '$1$2 $1$3');
+  t = t.replace(/\b(call (?:them|it)|coordinates|variables|say|unknowns) ([a-zA-Z]\d) ([a-zA-Z]\d) ([a-zA-Z]\d)\b/g, '$1 $2 comma $3 comma $4');
+  t = t.replace(/\byou (one|1) (?=[uU] ?(?:2|two)\b)/g, 'u 1 comma ').replace(/\byou (one|two|three) (?=(?:could be|would be|equals|is equal|=)\b)/g, (m, n) => `u ${{ one: 1, two: 2, three: 3 }[n]} `);
+  t = t.replace(/\b(if|when|for|take|pick|given|suppose|multiply) a (?=(?:vector|matrix|number|function|point|scalar) (?!(?:a|b|x|y|v|u)\b))/gi, '$1 zqwaqz ');
+  t = t.replace(/\b[Ii] (?=transposed? (?:so|and|it|them|the|both|this|that)\b)/g, 'zqwordi ');
+  // (With its bounds said, "we can integrate from 0 to 1 x squared dx" is the integral.)
+  t = t.replace(/\b(i|we|you|one) (can|could|will|would|should|must|may|cannot|can't) integrate (?=(?:over|it|this|that|both|out|by|and)\b(?! [a-z] from\b)|from\b(?! (?:minus |negative )?(?:\d+|[a-z]|zero|one|two|three|pi|infinity)\b.{0,30}? to\b))/gi, '$1 $2 zqwintegrateqz ');
+  // Round 14 (MIT 6.041 lecture 22, 18.06 lecture 28): "MN verse am" is M inverse A M; "m inverse and
+  // mi stay" is M inverse and M, I stay; "the Matrix 2112" is its four entries; "determinary" is
+  // determinant; "I can values" is eigenvalues; "the best one is lambda", "between the two", "the
+  // four in the four" are talk.
+  t = t.replace(/\b([mMsSpP])[nN] verse (am|as|ap|a [mMsSpP])\b/g, (m, l, r) => `${l} inverse A ${r.length === 2 ? r[1].toUpperCase() : r.slice(2)}`);
+  t = t.replace(/\b([mM]) inverse and mi (?=stay|still|get|have)/g, '$1 inverse and $1 zqwordi ');
+  t = t.replace(/\b(matrix) (\d)(\d)(\d)(\d)\b/gi, '$1 $2 $3 $4 $5');
+  t = t.replace(/\bdetermin(?:ary|ate|ent|it)\b/gi, 'determinant');
+  t = t.replace(/\b[Ii] can (values?|vectors?)\b/g, 'eigen$1');
+  t = t.replace(/\b(best|simplest|nicest|easiest|only|right|wrong|good|important|big|little|new|old) one\b(?! (?:half|third|fourth|quarter|over|plus|minus|times))/gi, '$1 zqwordone');
+  t = t.replace(/\b(and|put|with|get|got|have|has) a (?=\d+ (?:down|up|here|there|in|on)\b)/gi, '$1 zqwaqz ');
+  t = t.replace(/\bbetween the two\b(?! (?:\w+ )?(?:points|numbers|values|vectors|lines|curves|planes|roots))/gi, 'between the zqwtwoqz');
+  t = t.replace(/\b(the (?:\d+|one|two|three|four|five|six|seven|eight|nine)) in the (?=(?:\d+|one|two|three|four|five|six|seven|eight|nine)\b)/gi, '$1 zqwinqz the ');
+  t = t.replace(/\b(x|y|theta|n) (equals?|is equal to|equal to|=) (\d+) (theta|x|y) can only (?:be equal to|equal|be) (?=\d)/gi, '$1 $2 $3 then $4 equals ');
+  // Round 15 (MIT 8.01 lecture 8, 18.02 lecture 11, 18.06 lecture 14): "all fire equal 30 degrees"
+  // and "sign offer" are alpha; "M1 = 1 kilogram and two equals" is M2; "and 2G" is m2 g;
+  // "aesthetic friction" is a static; "partial waffle x" is partial w partial x; "the no space",
+  // "nose face", "null face" are the null space; "ourthological" is orthogonal.
+  t = t.replace(/\ball fire(?= (?:equals?|is|=)\b)/gi, 'alpha').replace(/\b(sign|sine|sin|cosine|cos|co-sign|tangent) (of )?offer\b/gi, '$1 $2alpha');
+  t = t.replace(/\b(M ?1 (?:=|equals|is) [^,.]{1,24}?) and (?:two|2) (?=(?:=|equals|is)\b)/g, '$1 and M2 ');
+  t = t.replace(/\band ([12]) ?G\b(?= (?:equals|=|is|sign|sine|cosine|times)\b)/g, 'and m $1 g');
+  t = t.replace(/\b(take|use) for [gG] ?(10|9\.8\d?)\b/g, '$1 for g equals $2');
+  t = t.replace(/\baesthetic (?=friction|coefficient)/gi, 'a static ');
+  t = t.replace(/\bpartial waffle ([xyzt])\b/gi, 'partial w partial $1');
+  t = t.replace(/\b(?:the no space|(?:the )?nose face|(?:the )?null face|the no face)\b/gi, 'the null space').replace(/\bsub ?phasis\b/gi, 'subspaces').replace(/\bour ?thological\b/gi, 'orthogonal');
+  // Round 16 (MIT 18.06 lecture 14, 8.01 lecture 8, 18.02 lecture 27): "a transpose a" is A^T A;
+  // "a minimum of friction" drew a min; "maybe integrate over" is the verb; "put hoe" is rho.
+  t = t.replace(/\b[aA] transposed? a\b(?! (?:matrix|vector|number|little|bit|lot|few)\b)/g, 'capital A transpose capital A');
+  t = t.replace(/\b(a|the|its|their) (minimum|maximum)(?= (?:of|amount|number|value)\b(?! (?:[a-z]|\d+)\b))/gi, (m, a, w) => `zqw${a.toLowerCase()}qz zqw${w.toLowerCase()}qz`);
+  t = t.replace(/\b(maybe|then|just|to|need to) integrate over(?= (?:i'll|i’ll|i|and|it|later|or)\b|$)/gi, '$1 zqwintegrateqz zqwoverqz');
+  t = t.replace(/\b(put|write|call it|density) (?:hoe|roe)\b/gi, '$1 rho');
+  // Round 17 (MIT 18.06 lecture 7, 6.041 lecture 13, 18.02 lecture 7): "rose one and two" is rows;
+  // a row read out "one two zero minus 2 0 0 1 2" has a negative entry, not a subtraction; "zero and
+  // a minus 2"; "little tea" is t; "a dot product", "the component of a vector in" are the article.
+  t = t.replace(/\brose (?=(?:one|two|three|four|\d)\b)/gi, 'rows ');
+  t = t.replace(/\b((?:(?:zero|one|two|three|four|five|six|seven|eight|nine|\d) ){2,})minus ((?:zero|one|two|three|four|five|six|seven|eight|nine|\d))(?= (?:zero|one|two|three|four|five|six|seven|eight|nine|\d)\b| [iI]\b|$)/g, '$1negative $2');
+  t = t.replace(/\b(and|leave|leaves|get|have|with) a (?:minus|negative) (?=(?:zero|one|two|three|four|five|six|seven|eight|nine|\d)\b)/gi, '$1 negative ');
+  t = t.replace(/\blittle tea\b/gi, 'little t');
+  // "t equal 1 2 and so on" is the list 1, 2, ... (drew 2 + ...).
+  t = t.replace(/\b((?:equals?|=|is|values?) (?:\d+,? ){1,4}\d+),? and so on\b/gi, '$1 comma dot dot dot');
+  t = t.replace(/\ba (?=(?:dot|cross|inner|scalar|vector|triple) product\b(?! [b-hj-z]\b))/gi, 'zqwaqz ');
+  t = t.replace(/\b(component|projection|length|magnitude|direction|derivative) of a (?=vector (?:in|along|on|onto|is|and|or|with|you|we)\b)/gi, '$1 of zqwaqz ');
+  // "the dot product of two vectors" is talk (drew "2 .").
+  t = t.replace(/\b(dot|cross|inner) product of (two|2|three|3) (?=[a-z]{4,}\b)/gi, (m, k, n) => `zqw${k.toLowerCase()}qz zqwproductqz of zqw${/2|two/i.test(n) ? 'two' : 'three'}qz `);
+  // Round 18 (MIT 18.06 lecture 18, 8.01 lecture 3): "the first row is x roof" drew rho = x (row is
+  // the word; "roof" is a hat); "this determined / terminate / the determine it" is determinant;
+  // "gives determinant zero"; "taking TS5" is t as 5; "these 6 are numbers".
+  t = t.replace(/\b(first|second|third|fourth|last|next|top|bottom|that|this|each|every|same|one|a|new) (row|column) (?=(?:is|equals|has|was|will|of|by|must|should|then|and|times)\b)/gi, (m, a, w) => `${a} zqw${w.toLowerCase()}qz `);
+  t = t.replace(/\b([xyzXYZ]) roof\b/g, '$1 hat').replace(/\bzeroof\b/gi, 'z hat');
+  t = t.replace(/\b(this|the|that|a) (?:determined|terminate|determine it|determinate)(?= (?:equals|has|is|of|and|times)\b)/gi, '$1 determinant');
+  t = t.replace(/\b(gives|has|have|with|get) determinant (zero|0|one|1)\b/gi, (m, v, n) => `${v} zqwdeterminantqz zqw${/0|zero/i.test(n) ? 'zero' : 'one'}qz`);
+  t = t.replace(/\b(there's|there are|there is|have|has|with|are) eye (?=(?:lines|of them|customers|states|people|items|balls|jobs)\b)/gi, '$1 i ');
+  t = t.replace(/\b(taking|take|with) TS ?(\d+)\b/g, '$1 t equals $2');
+  t = t.replace(/\b(these|those) (\d+|two|three|four|five|six|seven|eight|nine) are (?=numbers|vectors|the|all|just|not)\b/gi, '$1 $2 zqwareqz ');
+  // Round 19 (MIT 18.06 lectures 18 and 31, 6.041 lecture 13): "its determinant, it's not zero" drew
+  // "it's 0" (the "not" was lost); "the same plus a small correction" is talk.
+  t = t.replace(/\b(it's|its|it’s|that's|that’s|determinant|determinants) not (?=(?:zero|0|one|1|two|2)\b)/gi, '$1 zqwordnot ');
+  t = t.replace(/\bplus a (?=(?:small|little|tiny|slight|big|large|certain|random|constant of|correction|bit|few|lot)\b)/gi, 'zqwplusqz zqwaqz ');
+  // Round 20 (MIT 8.01 lecture 3, 18.02 lecture 19, 18.06 lecture 7): "xero" is x zero; "the North
+  // space" is the null space; "fatal goes from" is theta and "defaita" d theta (accented lecturer).
+  t = t.replace(/\bxero\b(?= (?:\d|zero|is|equals|=))/gi, 'x zero is').replace(/\bx zero is (?:is|equals|=) /gi, 'x zero is ');
+  t = t.replace(/\b(?:the )?north space\b/gi, 'the null space');
+  t = t.replace(/\b(?:where |and |when )?fatal (?=(?:goes|is|equals|from|between|ranges)\b)/gi, (m) => m.replace(/fatal/i, 'theta'));
+  t = t.replace(/\bdefaita\b/gi, 'd theta');
+  // Round 21 (MIT 8.04 lecture 12, 18.650 lecture 7): "how likely am I" drew i; "position exit
+  // time T" is position x at time t; "eggs bore" is x bar; "minus a little buffer" is talk; "is it
+  // 11 is it 10" is two questions, not an equation.
+  t = t.replace(/\b(am|do|can|should|could|would|will|did|have|if|when|so|and|then|must|may|shall) [iI] (?=(?:not|get|find|know|need|want|mean|draw|have|say|think|see|take|go|do|put|call|make|use|just|really|actually)\b)/g, '$1 zqwordi ');
+  t = t.replace(/\bam [iI] (?=to\b)/g, 'am zqwordi ');
+  t = t.replace(/\b(position|point|location) exit (?=time\b)/gi, '$1 x at ');
+  t = t.replace(/\beggs? (?:bore|bar|boar)\b/gi, 'x bar');
+  t = t.replace(/\bminus a (?=(?:small|little|tiny|slight|certain|bit|few|buffer|correction|margin)\b)/gi, 'zqwminusqz zqwaqz ');
+  t = t.replace(/\bis it (\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten) is it (?=\d|one|two|three|four|five|six|seven|eight|nine|ten)/gi, 'zqwisqz it $1 zqwisqz it ');
+  // Round 22 (MIT 18.650 lectures 12 and 15, 8.04 lecture 3): "sigma hats" is sigma hat; "data had
+  // J" is theta hat j; "newhattan sigma hats" is mu hat and sigma hat; "and are uncertainty" is our.
+  t = t.replace(/\b(sigma|theta|beta|mu|lambda|alpha|[a-zA-Z]) hats\b/g, '$1 hat');
+  t = t.replace(/\bnewhattan (?=sigma)/gi, 'mu hat and ').replace(/\bto new and sigma\b/gi, 'to mu and sigma');
+  t = t.replace(/\bdata had (?=(?:[a-zA-Z]|minus|divided|is|equals|over|sub)\b)/gi, 'theta hat ');
+  t = t.replace(/\band are (?=(?:uncertainty|confidence|estimate|estimator|measurement|guess)\b)/gi, 'and zqwourqz ');
+  // Round 23 (MIT 8.04 lecture 16, 18.650 lecture 12): "a max state", "a min state", "a QQ plot",
+  // "putting a dot every time" are talk (drew a max, aqq, a with a dot).
+  t = t.replace(/\b(a|the|its|this|that) (max|min|maximum|minimum)(?= (?:state|states|value|values|point|points|number|amount|height|speed|velocity|level|size)\b(?! of\b))/gi, (m, a, w) => `zqw${a.toLowerCase()}qz zqw${w.toLowerCase()}qz`);
+  t = t.replace(/\b(?:(a|the|an) )?QQ ?L? (?=plots?\b)/gi, (m, a) => `${a ? `zqw${a.toLowerCase()}qz ` : ''}zqwqqqz `);
+  t = t.replace(/\b(putting|put|draw|drawing|place|placing|with|is) a dot (?=(?:every|each|here|there|on|at|for|where|when|and|in)\b)/gi, '$1 zqwaqz zqwdotqz ');
+  // Round 24 (MIT 8.04 lecture 16): "h bar squared l l plus 1" is l(l + 1); "theten fine" is theta
+  // and phi; "dd5" after "upon i" is d d phi.
+  t = t.replace(/\b(squared|times|is|equals|get) ([lLjJ]) ?\2 plus (?:1|one)\b/g, '$1 $2 times the quantity $2 plus 1');
+  t = t.replace(/\b(?:theten|theta and|theta in) (?:fine|fee|fi|fie)\b/gi, 'theta and phi');
+  t = t.replace(/\b(upon [iI]|over [iI]) ?(?:dd|d d) ?5\b/g, '$1 d d phi');
+  // Round 25 (MIT 18.02 lecture 15, 18.06 lecture 3): "find the minimum of a maximum of a function"
+  // (minimum or maximum) is talk; "a one B1" is the block product A1 B1; "gradient of f is actually
+  // proportional to" loses its filler word.
+  t = t.replace(/\b(the|a) (minimum|min) (?:of a|or a|or|and|a) (maximum|max)\b(?= of (?:a|the|this|that|some|our) )/gi, (m, a) => `zqw${a.toLowerCase()}qz zqwminimumqz zqworqz zqwmaximumqz`);
+  t = t.replace(/\b[aA] (?:one|1) ?B ?(?:one|1)\b/g, 'capital A sub 1 capital B sub 1').replace(/\b[aA] ?(?:two|2) ?B ?(?:three|3)\b/g, 'capital A sub 2 capital B sub 3');
+  t = t.replace(/\b(is|are) (?:actually|just|really|basically) (?=proportional to\b)/gi, '$1 ');
+  // Round 26 (MIT 18.06 lecture 22, 18.02 lecture 15, 6.041 lecture 7): "S in verse as" is S inverse
+  // A S; "partial hustle x" is partial h partial x; "a sum of 0 1 random variables" is zero-one.
+  t = t.replace(/\b([sSmMpP]) in ?verse (as|am|ap)\b/g, (m, l, r) => `${l.toUpperCase()} inverse A ${r[1].toUpperCase()}`);
+  t = t.replace(/\bpartial hustle ([xyzt])\b/gi, 'partial h partial $1');
+  t = t.replace(/\b(?:0|zero) (?:1|one) (?=random variables?\b)/gi, 'zqwzeroqz zqwoneqz ');
+  // Round 27 (MIT 8.01 lecture 17, 18.06 lecture 22): "we have a minus sign there" drew a - sin;
+  // "lamborgh spread" is lambda squared.
+  t = t.replace(/\b(a|the|this|that|another|one|extra) (minus|plus|negative|positive|equals|equal) sign\b(?! (?:of|[a-z]\b|\d|theta|alpha|omega|pi|phi)\b)/gi, (m, a, w) => `zqw${a.toLowerCase()}qz zqw${w.toLowerCase()}qz zqwsignqz`);
+  t = t.replace(/\blamb(?:orgh|da) spread\b/gi, 'lambda squared');
+  // Round 28 (MIT 18.06 lecture 9): "a basis for R3", "the space are 3", "a basis for our 3" is
+  // R^3 (drew r_3 or a bare 3); "this is a vector in the null space" is the article.
+  t = t.replace(/\b((?:basis|bases) (?:for|of)|(?:the|given|whole|sub)? ?space|subspace of|span(?:s)?(?: all of)?|all of) (?:R ?|are |our |or )([2-9])\b(?!\.\d| (?:dimensions?|vectors?|by|times|of|or|and \d)\b)/gi, '$1 capital R to the $2');
+  t = t.replace(/\ba (?=vectors? (?:in|of|from) (?:the|a|that|this|my|our) (?:null ?space|column space|row space|subspace|plane|space)\b)/gi, 'zqwaqz ');
+  // High school set (grammar thread, 23 Dec): "in step 4 he wrote N equals 11" drew 4 root n
+  // ("wrote" heard as root); "either in minus 11 equals zero or in plus nine equals zero" is n.
+  t = t.replace(/\b(he|she|i|we|you|they|who|teacher|student|already|just|also) wrote\b/gi, '$1 zqwwroteqz');
+  t = t.replace(/\b(either|or|so|and|when|if|then|means|gives) in (?=(?:plus|minus) (?:\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten) (?:equals?|is|=) (?:zero|0)\b)/gi, '$1 n ');
+  // Round 29 (MIT 8.01 lecture 11, 18.02 lecture 23, 6.041 lecture 10, 8.04 lecture 10): "you would
+  // a plus the kinetic energy at a", "you at C plus kinetic energy" is U at; "DIY and DX" is dy
+  // and dx; "relate to the two" lost its words; the name Ben drew BeN; "U.S" drew u, s.
+  t = t.replace(/\byou (?:would|at) ([a-d])(?= (?:plus|and) (?:the )?(?:kinetic|potential) energy\b)/gi, (m, l) => `U at ${l.toUpperCase()}`);
+  t = t.replace(/\byou would be(?= plus (?:the )?(?:kinetic|potential) energy\b)/gi, 'U at B');
+  t = t.replace(/\bDIY(?= and d[xyz]\b)/gi, 'dy');
+  t = t.replace(/\b(relate|relates|related|compare|compares|compared|combine|connect|connects|equate|belongs?|refers?|applies|apply|comes?|goes|go|back|down|up|added|add) to the two\b(?! (?:thirds?|halves|fifths?|x|y|z|n|k|pi|theta|power|minus|plus|times)\b)/gi, '$1 zqwtoqz zqwtheqz zqwtwoqz');
+  t = t.replace(/\b(relate|compare|combine|connect|equate) the two\b(?! (?:thirds?|halves|fifths?|x|y|z|n|k|pi|theta)\b)/gi, '$1 zqwtheqz zqwtwoqz');
+  t = t.replace(/\bBen\b(?= (?:and|is|was|said|says|has|will|can)\b)|(?<=\b(?:say|said|call|called|named|name is|thank|thanks|hi|hello|ask|asked) )Ben\b/g, 'zqwbenqz');
+  t = t.replace(/\bU\.S\.?(?= )/g, 'zqwusqz');
+  // Round 30 (MIT 18.650 lecture 11, 18.06 lecture 20, 8.04 lecture 10): "change over time" drew
+  // a fraction; "p-value" drew p minus value; "a three-step question" drew a_3; "a big x and a
+  // small x" is the article; "CDF of N01" is N(0, 1); "determinative a" is the determinant of A.
+  t = t.replace(/\b(change|changes|changed|changing|vary|varies|varied|evolve|evolves|constant|conserved|grow|grows|decay|decays|happen|happens) over (time|there|here)\b(?! (?:equals?|is|=|squared|times)\b)/gi, '$1 zqwoverqz zqw$2qz');
+  t = t.replace(/\b([pztf])-(values?)\b/gi, '$1 $2');
+  t = t.replace(/\ba (one|two|three|four|five|six|\d)[- ](step|part|stage|term|point|way|sided|tailed|body|level|state|minute|hour|day|year) (?=[a-z]{3,}\b)/gi, (m, n, w) => `zqwaqz ${/\d/.test(n) ? n : 'zqw' + n.toLowerCase() + 'qz'} zqw${w.toLowerCase()}qz `);
+  t = t.replace(/\b(is|was|write|wrote|draw|have|has|get|got|with|use|need) a (?=(?:big|small|little|capital|lowercase|lower case|upper case) [a-z]\b)/gi, '$1 zqwaqz ');
+  t = t.replace(/\b(CDF|PDF|density|distribution|quantiles?|draw|drawn|sample|samples) (of|from|for) (?:a |an |the )?N ?01\b/g, '$1 $2 capital N of 0 comma 1');
+  t = t.replace(/\b(?:the )?(?:de)?terminative (?=(?:of )?[a-z]\b)/gi, 'determinant of ').replace(/\bdeterminant of of\b/gi, 'determinant of');
+  t = t.replace(/\b8182(?= and b ?1 ?b ?2\b)/gi, 'a1 a2');
+  // Round 31 (MIT 18.06 lecture 20, 8.01 lecture 14, 6.041 lecture 10, 18.650 lecture 11): "about a
+  // plus or minus sign"; "property three a was a factor t in a row" drew 3a = a!t; "10 to 10 square meters", "four times 20 to 26 joules", "x 10 to the 26
+  // Watts" are powers of ten; "from -224" is from -2 to 4; "from 3 to 9:00"; "for all tea" is t;
+  // "this end goes to infinity" is n.
+  t = t.replace(/\b(a|the) plus or minus sign\b/gi, (m, a) => `zqw${a.toLowerCase()}qz zqwplusqz zqworqz zqwminusqz zqwsignqz`);
+  t = t.replace(/\b(property|properties|rule|part|step|case|question|problem|exercise) (one|two|three|four|five|six|seven|eight|nine|\d+) ?([a-d])\b(?! (?:squared|cubed|times|plus|minus|over|equals)\b)/gi, (m, w, n, l) => `${w} ${/\d/.test(n) ? n : 'zqw' + n.toLowerCase() + 'qz'} zqw${l.toLowerCase()}qz`);
+  t = t.replace(/\b(a|the|common|some|that|this|by a|extra) factor (?=(?:of )?(?:[a-z]|\d+|one|two|three|four|ten)\b(?! factorial\b))/gi, (m, a) => `${a.split(' ').map((x) => 'zqw' + x.toLowerCase() + 'qz').join(' ')} zqwfactorqz `);
+  t = t.replace(/\bin a row\b/gi, 'in zqwaqz zqwrowqz');
+  // ("10 to 20 meters", "between 10 to 15 joules" are ranges: a power needs "times" or "x" before it, or a small number after it.)
+  t = t.replace(/(?<!\b(?:from|between) )(?:(?<=\b(?:times|x) )10 to (\d{1,2})|\b10 to (\d|10))(?= (?:square|cubic|joules?|watts?|meters?|kilograms?|kilometers?|seconds?|newtons?|years?|atoms|molecules|kelvin|hertz)\b)/gi, (m, a, b) => `10 to the ${a || b}`);
+  t = t.replace(/\b(times|x) 20 to (\d{1,2})(?= (?:joules?|watts?|meters?|kilograms?|kilometers?|seconds?|newtons?|years?|atoms|molecules)\b)/gi, 'times 10 to the $2');
+  t = t.replace(/(^|\d )x (?=10 to the (?:minus |negative )?\d)/gi, '$1times ');
+  t = t.replace(/\b(range\b[a-z ]{0,30}\bfrom) -(\d)2(\d)\b(?!\.)/gi, (m, a, x, y) => (+y > -x ? `${a} minus ${x} to ${y}` : m));
+  t = t.replace(/\b(from (?:minus |negative |-)?\d+ to \d{1,2}):00\b/gi, '$1');
+  t = t.replace(/\b(for all|for any|for every|for each|and all|and any|all the|depends on|function of|fixed|fix) (tea|teas)\b/gi, (m, a, w) => `${a} ${/s$/i.test(w) ? 'zqwtqz zqwvaluesqz' : 't'}`);
+  t = t.replace(/\b(this|the|as|when|that) end (?=(?:goes|tends|going|go) to infinity\b)/gi, '$1 n ');
+  // High school classes (lecture thread's tuning set, 23 Dec): in a u-substitution "you" is u
+  // ("you is equal to x cubed", "do you over you", "in terms of you", "you squared"); "the tad
+  // of", "second squared of x", "the R tangent of 2x", "3 squared of two" (3 square root of 2).
+  t = t.replace(/\byou(?= (?:is equal to|equals|equal to|is equals) )/gi, 'u');
+  t = t.replace(/\b(what is|what's|where is|where's|set|let|call) you (?=equal\b)/gi, '$1 u ');
+  t = t.replace(/\b(?:do you|d ?u) over you\b(?! (?:guys|all|know|can|have|are|will|get|see|just|to)\b)/gi, 'du over u');
+  t = t.replace(/\bin terms of you\b(?! (?:guys|all|know|can|have|are|will|get|see|just|and me)\b)/gi, 'in terms of u');
+  t = t.replace(/\b(plus|minus|over|times|of|is|equals|to) you (?=(?:squared|cubed|d ?u)\b)/gi, '$1 u ');
+  t = t.replace(/\b(natural log|log|ln|sine|cosine|tangent|square root) of you\b(?! (?:guys|all|know|can|have|are|will|get|see|just)\b)/gi, '$1 of u');
+  t = t.replace(/\bthe tad of\b/gi, 'the tan of');
+  t = t.replace(/\bsecond squared(?= (?:of )?(?:[a-z]|theta|\d+ ?[a-z])\b)/gi, 'secant squared');
+  t = t.replace(/\b(?:the )?R tangent(?= of\b)/g, 'arctangent');
+  t = t.replace(/\b(\d|two|three|four|five|six) squared (?:of|to) (two|three|five|six|seven|2|3|5|6|7)\b(?! (?:thirds?|x|y|percent|times|the|power)\b)/gi, '$1 square root of $2');
+  // Round 32 (MIT 18.06 lecture 12, 8.01 lecture 13, 6.041 lecture 16): "tell me a vector in it"
+  // is the article; "so are 4 subspaces" drew = 4; "this one is our minus r cosine theta" is r;
+  // "at time and minus 1" is n; "current law KCL" drew the salt KCl.
+  t = t.replace(/\b(tell me|give me|find|pick|choose|take|need|want|get|is|there is|there's) a (?=vectors? (?:in|of|from) (?:it|there|that|here)\b)/gi, '$1 zqwaqz ');
+  t = t.replace(/\b(?:are|our) (4|four|two|2|three|3) ((?:fundamental |main |basic )?(?:subspaces|spaces|cases|equations|laws|unknowns|vectors|columns|rows))\b/gi, (m, n, w) => `zqwourqz ${/\d/.test(n) ? ({ 2: 'zqwtwoqz', 3: 'zqwthreeqz', 4: 'zqwfourqz' })[n] : 'zqw' + n.toLowerCase() + 'qz'} ${w}`);
+  t = t.replace(/\b(is|equals|equal to|=) our (?=(?:minus|plus) r\b)/gi, '$1 r ');
+  t = t.replace(/\b(time|step|stage) and (?=(?:minus|plus) (?:one|1)\b)/gi, '$1 n ');
+  if (/\b(?:kirchhoff|kirkoff|kirchoff|current law|circuit)/i.test(t)) t = t.replace(/\bK[CV]L\b/g, (m) => `zqw${m.toLowerCase()}qz`);
+  // Round 33 (MIT 18.650 lecture 13): "x tilde" as Chrome writes it ("x Tilda", "xtlder", "xtld",
+  // "ext tilde", "exhale the which is"), "atilda", "at tilde and B".
+  t = t.replace(/\b([a-z]) tilda\b/gi, '$1 tilde').replace(/\bxtl(?:der|d|de)\b/gi, 'x tilde').replace(/\bext tilde\b/gi, 'x tilde');
+  t = t.replace(/\bexhale the(?= which is\b)/gi, 'x tilde');
+  // "10 times higher, more 15 times higher than this ceiling" drew 10 rho (8.01 lecture 13).
+  t = t.replace(/\b(\d+(?:\.\d+)?|two|three|four|five|six|seven|eight|nine|ten|a hundred|a thousand|many) times (higher|lower|bigger|smaller|larger|faster|slower|heavier|lighter|longer|shorter|stronger|weaker|brighter|hotter|colder|further|farther|closer|wider|thicker|thinner)\b/gi, '$1 zqwtimesqz zqw$2qz');
+  t = t.replace(/\batilda\b/gi, 'a tilde').replace(/\bat tilde(?= (?:and|plus|minus|times|equals|is)\b)/gi, 'a tilde');
+  // Round 34 (MIT 6.041 lecture 16, 8.04 lecture 14): "at even times you will be here" drew a u and
+  // lost "times"; "R1 one of n is 1" is r sub 11 of n; "defy Decay" is d phi d k; "H bar d5d".
+  t = t.replace(/\btimes (you|we|they|it|he|she|people|students) (?=(?:will|would|get|got|can|could|are|were|have|had|should|might|may|do|did|see|find|need|want|know|end|go|just|also|actually|ll|re|ve)\b)/gi, (m, w) => `zqwtimesqz zqw${w.toLowerCase()}qz `);
+  t = t.replace(/\b([rp]) ?(\d) (one|two|three) (?=of n\b)/gi, (m, l, a, b) => `${l} sub ${a}${({ one: 1, two: 2, three: 3 })[b.toLowerCase()]} `);
+  t = t.replace(/\bdefy decay\b/gi, 'd phi d k').replace(/\bdefy the (?=omega\b)/gi, 'd phi d ');
+  t = t.replace(/\b(h bar) d5d\b/gi, '$1 d phi d');
+  // Round 35, high school lessons (homework hotline, trigonometry class): "four times three plus
+  // you said five times B" drew + u; "1.03 06" is 1.0306; "50 2 divided by 2" is 52; calculator
+  // talk "do second tangent" drew sec tan; "17 18 22 15 17 and so on" drew 17 + ...
+  t = t.replace(/\b(plus|minus|times|over|equals|and|then) you (?=(?:said|say|told|wrote|write|see|saw|gave|give|put|set|want|wanted|asked|mean|meant|think|thought|know)\b)/gi, (m, a) => `${a} zqwyouqz `);
+  t = t.replace(/\b(if|when|so|and|then|because|once|now|before|after) I (?=(?:cross multiply|multiply|divide|add|subtract|plug|take|find|square|factor|distribute|simplify|solve|cancel|move)\b)/g, '$1 zqwordi ');
+  t = t.replace(/\b(\d+\.\d{2}) (0\d|\d0)\b(?! (?:percent|degrees|times|plus|minus)\b)/g, '$1$2');
+  t = t.replace(/\b([2-9])0 ([1-9]) (?=(?:divided by|over) \d)/g, '$1$2 ');
+  t = t.replace(/\b(do|press|hit|push|use|the|your|a|and) second (tangent|tan|sine|sin|cosine|cos)\b(?! (?:squared|of|theta|x)\b)/gi, (m, a, f) => `${a} zqwsecondqz zqw${f.toLowerCase()}qz`);
+  t = t.replace(/\b((?:\d+ ){3,}\d+),? and so on\b/g, '$1 zqwandqz zqwsoqz zqwonqz');
+  // Round 36, high school lessons (one-step equations, trig equations): "when a number is multiplied
+  // by a variable" lost "multiplied by"; "negative 8 be careful" drew -8b; "a negative divided by a
+  // negative" is talk; "8 goes into 32 4 times"; "seconnects", "secon X", "6 sec and x" are secant x.
+  t = t.replace(/\b(multiplied by|divided by|times|added to|subtracted from|next to|in front of|attached to) a (?=(?:variable|number|constant|fraction|negative|positive|coefficient|letter|decimal|whole number|term)\b)/gi, (m, a) => `${a.split(' ').map((x) => 'zqw' + x.toLowerCase() + 'qz').join(' ')} zqwaqz `);
+  t = t.replace(/\bbe careful\b/gi, 'zqwbeqz careful');
+  t = t.replace(/\ba (negative|positive) (divided by|times|plus|minus|and|multiplied by) a (negative|positive)\b(?! (?:\d|[a-z]\b))/gi, (m, a, op, b) => `zqwaqz zqw${a.toLowerCase()}qz ${op.split(' ').map((x) => 'zqw' + x.toLowerCase() + 'qz').join(' ')} zqwaqz zqw${b.toLowerCase()}qz`);
+  t = t.replace(/\b(\d+) (goes|go|going) into (\d+) (\d|one|two|three|four|five|six|seven|eight|nine|ten) times\b/gi, (m, a, g, b, n) => `${a} ${g} into ${b}, ${n} zqwtimesqz`);
+  t = t.replace(/\bseconnects\b/gi, 'secant x').replace(/\bsecon x\b/gi, 'secant x').replace(/\bC?(\d) sec and x\b/g, '$1 secant x');
+  // Round 37, high school lessons (perimeter of a square, right triangles): "what can you tell me
+  // about a square", "all the sides are congruent in a square" drew a squared; "to find angle a
+  // sine cosine or tangent" is a list of names; "38 minus 2x 16 minus 5x 15x plus 4" is a list of sides.
+  t = t.replace(/\b(about|in|of|for|inside|on|draw|have|has|like|is|called) a square\b(?= (?:what|the|all|has|have|is|are|with|side|sides|site|you|we|because|so|or|that|which|then|there|here|it)\b|$)/gi, '$1 zqwaqz zqwsquareqz');
+  t = t.replace(/\b(area|perimeter|sides?|diagonals?|corners?|shape|angles?|picture|length) of a square\b(?! (?:plus|minus|times|over|root)\b)/gi, '$1 of zqwaqz zqwsquareqz');
+  t = t.replace(/\b(sine|sign|sin),? (cosine|cos),? (or|and) (tangent|tan)\b(?! (?:of|x|theta|squared)\b)/gi, 'zqwsineqz, zqwcosineqz $3 zqwtangentqz');
+  t = t.replace(/\b(\d+ ?x) (?=\d+ ?x? (?:plus|minus) \d)/gi, '$1, ');
+  // Round 38, high school lessons (long division, calculator keys): "86 are you at the same point"
+  // drew 86r; "yep" drew y e p; "one takes the 3 to the nine" is talk; "say a four I press 4 cubed".
+  t = t.replace(/\b(\d+) are you\b/gi, '$1 zqwareqz zqwyouqz');
+  t = t.replace(/\bI (?=(?:press|pressed|hit|type|typed|enter|entered|punch|push|pushed|click|clear)\b)/g, 'zqwordi ');
+  t = t.replace(/\b(yep|yup|nope|yeah|nah|yay|oops|hmm|wow)\b/gi, (m) => `zqw${m.toLowerCase()}qz`);
+  t = t.replace(/\b(takes|take|took|sends|send|brings|bring|turns|turn|changes|change) the (\d+|one|two|three|four|five|six|seven|eight|nine|ten) (back )?to the (\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b(?! (?:power|th)\b)/gi, (m, v, a, back, b) => `${v} zqwtheqz ${a} ${back ? 'zqwbackqz ' : ''}zqwtoqz zqwtheqz ${b}`);
+  t = t.replace(/\b(have|say|with|enter|press|type|put in|see) a (?=(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten) (?:I|you|we|on|and|in|then|there|here)\b)/g, '$1 zqwaqz ');
+  // Round 40, high school lessons (proportions, negative exponents): "120 ratio 24 equals 10
+  // ratiox" drew a root ("ratio" said for the colon); "in a second"; "I cross the centimeter";
+  // "inch over in should cancel"; "from a negative to a positive".
+  t = t.replace(/\bratiox\b/gi, 'ratio x').replace(/\bratio(s)?\b(?! (?:of|is|between|test|table)\b)/gi, (m, pl, at, all) => {
+    // a proportion read aloud ("120 ratio 24 equals 10 ratio x") goes to the grammar (v1.48)
+    const val = '(?:\\$?\\d[\\d.,]*|[a-z])';
+    const prop = new RegExp(`\\b${val} ratio ${val} (?:equals?|=|is equal to|is the same as|as) ${val} ratio ${val}\\b`, 'gi');
+    for (const hit of all.matchAll(prop)) if (at >= hit.index && at < hit.index + hit[0].length) return m;
+    return pl ? 'zqwratiosqz' : 'zqwratioqz';
+  });
+  t = t.replace(/\b(in|for|wait|just|take|give me|about) a (second|minute|moment|bit|while|sec)\b(?! (?:squared|of arc)\b)/gi, (m, a, w) => `${a} zqwaqz zqw${w.toLowerCase()}qz`);
+  t = t.replace(/\b(if|when|so|and|then|because|once|now|before|after|remember|see|here) I (?=(?:cross|crossed|cancel|canceled|cancelled|put|wrote|said|did|got|get|have|had|know|want|need|see|saw|go|went|do|keep|kept|look|called|call)\b)/g, '$1 zqwordi ');
+  t = t.replace(/\b(inch|inches) over (?:in|n|an)\b(?= (?:should|would|will|cancel|cancels|and|so)\b)/gi, '$1 over inch');
+  t = t.replace(/\bfrom a (negative|positive) to a (negative|positive)\b/gi, 'from zqwaqz zqw$1qz zqwtoqz zqwaqz zqw$2qz');
+  // Round 41, high school lessons (graphs of inverses): "4 squared to 4 is 2" is 4, square root of
+  // 4 is 2; "symmetry to the line Y equals X" drew ln y = x.
+  t = t.replace(/\b(\d+) squared to (\d+|one) is\b/gi, (m, a, b) => (b === a || (a === '1' && /^one$/i.test(b)) ? `${a}, square root of ${a} is` : m));
+  t = t.replace(/\b(to|about|across|over|in|on|along|with|of|draw|dot in) the line (?=[xy] (?:equals?|=|is)\b)/gi, '$1 zqwtheqz zqwlineqz ');
+  // Round 42, grade school and Algebra 1 lessons: "put a square around 6y" drew a^2; "you want a
+  // third one" drew 1/3; "here is one other question" drew = 1; "equivalent to the 100 62 x to the
+  // fourth" is 162; "partial add ins" are addends; EOC and FSA are test names.
+  t = t.replace(/\b(a|the|this|that) (square|circle|box) (around|round|up)\b/gi, (m, a, sh, r) => `${/^a$/i.test(a) ? 'zqwaqz' : `zqw${a.toLowerCase()}qz`} zqw${sh.toLowerCase()}qz ${r}`);
+  t = t.replace(/\ba (third|fourth|fifth|second) (one|point|solution|term|question|way|time)\b/gi, (m, o, n) => `zqwaqz zqw${o.toLowerCase()}qz zqw${n.toLowerCase()}qz`);
+  t = t.replace(/\b(?:(here|there|this) is )?(one|1) (other|another|more) (question|problem|example|thing|point|way|time|one)\b/gi, (m, h, o, a, n) => `${h ? `zqw${h.toLowerCase()}qz zqwisqz ` : ''}zqwoneqz zqw${a.toLowerCase()}qz zqw${n.toLowerCase()}qz`);
+  t = t.replace(/\b(?:to|is|of) the 100 (\d\d)(?= ?[a-z]\b)/gi, (m, d) => m.replace(/the 100 \d\d/i, `1${d}`));
+  t = t.replace(/\badd ins\b/gi, 'zqwaddendsqz');
+  t = t.replace(/\b(eoc|fsa|fcat)\b/gi, (m) => `zqw${m.toLowerCase()}qz`);
+  // Round 43, trigonometry and Algebra 1 lessons: "difference between two square factoring" drew
+  // 2^2; "that's a negative one right there so a negative X plus 6" drew a, -1.
+  t = t.replace(/\bdifference (between|of) (?:two|2) (squares?|cubes?)\b/gi, (m, b, sq) => `difference zqw${b.toLowerCase()}qz zqwtwoqz zqw${sq.toLowerCase()}qz`);
+  // a line that ends on "... and see" (the sentence goes on in the next piece) is not the letter c
+  t = t.replace(/\b(and|to|let's|lets|we'll|you'll|you|we|can) see$/i, '$1 zqwseeqz');
+  t = t.replace(/\b(that's|thats|that is|it's|its|which is|so|with|get|got|have|has|had|becomes?) a (?=(?:negative|positive) (?:one|two|three|\d+[a-z]?|[xynt])\b)/gi, '$1 zqwaqz ');
+  // Round 44, middle school homework hotline: "two will go into 10 five times" drew 10 phi;
+  // "t-shirt" drew t minus; "on TV" drew tv; "my partner Mr Hannah" drew m r.
+  t = t.replace(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten) (will go|would go|can go|goes|go|going) into (\d+) (\d|one|two|three|four|five|six|seven|eight|nine|ten) times\b/gi, (m, a, g, b, n) => `${a} ${g} into ${b}, ${n} zqwtimesqz`);
+  t = t.replace(/\bt[- ]shirts?\b/gi, (m) => `zqwt${/s$/i.test(m) ? 'shirts' : 'shirt'}qz`);
+  t = t.replace(/\b(on|the|a|your|my|watch(?:ing)?) TV\b/g, '$1 zqwtvqz');
+  t = t.replace(/\b(Mr|Mrs|Ms|Dr)\.? (?=[A-Z][a-z]{2,})/g, (m, h) => `zqw${h.toLowerCase()}qz `);
+  // Round 45, middle school lessons: "piece of k" is cake; "then x out from left to right" is
+  // crossing out; "from here to here is three pi" lost its words; "75 and 5100 divided by 9" is
+  // 75 and 51 hundredths.
+  t = t.replace(/\bpiece of k\b/gi, 'piece of zqwcakeqz');
+  t = t.replace(/\b(then|and|to|can|could|just|you|we|I) x (out|off)\b(?! of\b)/gi, '$1 zqwxqz $2');
+  t = t.replace(/\bfrom here to (here|there) is\b/gi, 'from zqwhereqz to zqw$1qz zqwisqz');
+  t = t.replace(/\b(\d{1,3}) and (\d\d)00(?= (?:divided|times|plus|minus|right)\b|$)/gi, '$1.$2');
+  // Round 46, Algebra 1 lessons: "pre algebra" drew p r e; "as a percent" drew a%; "m&n" is m
+  // and n; "for number 70 y = -5x" joined 70 and y; "0.07 or 700" is 7 hundredths; "this is
+  // about this" drew an approximately sign.
+  t = t.replace(/\bpre[- ](?=algebra|calculus|calc\b|test|requisite)/gi, 'zqwpreqz ');
+  t = t.replace(/\b(as|is|it's|its|to|into|by|write|find|what) a (percent|percentage|decimal|fraction)\b/gi, (m, v, n) => `${v} zqwaqz zqw${n.toLowerCase()}qz`);
+  t = t.replace(/\b([a-z])&([a-z])\b/gi, '$1 and $2');
+  t = t.replace(/\b(number|question|problem) (\d{1,3}) (?=[a-z] (?:equals?\b|=|is equal\b))/gi, (m, n, d) => `zqw${n.toLowerCase()}qz ${d}, `);
+  t = t.replace(/\b(0?\.0(\d)) or \2 ?00\b/g, '$1 or $2 zqwhundredthsqz');
+  t = t.replace(/\b(this|that|it) is about (?=this|that|why|how|what|the\b|a\b)/gi, '$1 zqwisqz zqwaboutqz ');
+  // Round 47, exponent rules and carbon dating lessons: "anything to the power of 0" drew a bare
+  // 0; "raised to a power" drew a; "San Francisco" drew s a n; "all of our x values" drew R x.
+  t = t.replace(/\b(anything|something|any number|everything) to the power (?:of )?(0|zero|one|1)\b/gi, (m, w, n) => `${w} zqwtoqz zqwtheqz zqwpowerqz zqwofqz zqw${/^(0|zero)$/i.test(n) ? 'zero' : 'one'}qz`);
+  t = t.replace(/\b(to|with|has|have|is|by) a (power|exponent|base)\b(?! of\b)/gi, (m, v, n) => `${v} zqwaqz zqw${n.toLowerCase()}qz`);
+  t = t.replace(/\bSan (Francisco|Diego|Jose|Antonio)\b/gi, (m, c) => `zqwsanqz zqw${c.toLowerCase()}qz`);
+  t = t.replace(/\b(of|all|get|put|move) our (?=[xyn](?:'s| values?| terms?)?\b)/gi, '$1 zqwourqz ');
+  // Round 48, middle school lessons: "cutting the number in half" drew 1/2; dollar amounts read
+  // from a table came as "$32.48.64".
+  t = t.replace(/\b(in|by) half\b(?! of\b)/gi, '$1 zqwhalfqz');
+  t = t.replace(/\$(\d{1,3})\.(\d\d)\.(\d\d)\b/g, '$$$1, $$$2, $$$3');
+  // Round 49, Algebra 1 and middle school lessons: "eight ten and 12 are divisible" drew 12r;
+  // "combine these two terms negative 105 and" drew 2(-105); "negative times negative is
+  // positive 7" drew a lone minus sign.
+  t = t.replace(/\b(\d+) are (?=divisible|even|odd|prime|multiples|factors|equal|both|all|not|the same|one times|\d+ times)\b/gi, '$1 zqwareqz ');
+  t = t.replace(/\b(these|those|the|my|our) (two|2|three|3) (terms|numbers|values|fractions|factors|expressions|sides) (?=(?:negative |minus )?\d)/gi, (m, d, n, w) => `zqw${d.toLowerCase()}qz zqw${{ 2: 'two', 3: 'three' }[n] || n.toLowerCase()}qz zqw${w.toLowerCase()}qz, `);
+  t = t.replace(/\b(a )?(negative|positive) (times|divided by) (a )?(negative|positive) is (a |positive |negative )?(?=positive|negative|\d)/gi, (m, a1, s1, op, a2, s2, a3) => `zqw${s1.toLowerCase()}qz zqw${op.toLowerCase().replace(/ /g, 'qz zqw')}qz zqw${s2.toLowerCase()}qz zqwisqz ${a3 && !/^a /i.test(a3) ? `zqw${a3.trim().toLowerCase()}qz, ` : ''}`);
+  // Round 50, trigonometry and college algebra lessons: "pi Force", "three Pi 4S", "seven Pi
+  // fours", "Pie by fours" are pi fourths; "pihabs" is pi halves; "art tangent"; "if this had
+  // been a plus 3" drew a + 3; "second key" on the calculator drew seconds.
+  t = t.replace(/\b(pi|pie) (?:force|fours|4s|by fours|by 4s)\b/gi, 'pi over 4');
+  t = t.replace(/\bpihabs\b/gi, 'pi halves');
+  // a list of angles read off a table: "three pi fourths pi fourths three pi halves seven pi fourths"
+  t = t.replace(/\b(pi (?:over (?:4|2|3|6)|halves|fourths|thirds|sixths)) (?=(?:(?:\d+|three|five|seven|nine|eleven) )?pi (?:over \d\b|halves|fourths|thirds|sixths))/gi, '$1, ');
+  t = t.replace(/\bart tangent\b/gi, 'arctangent');
+  t = t.replace(/\b(had been|has been|would be|been|was) a (?=(?:plus|minus) \d)/gi, '$1 zqwaqz ');
+  t = t.replace(/\b(second|2nd) key\b/gi, 'zqwsecondqz zqwkeyqz');
+  // Round 51, talk between problems on a homework show (a teacher praising a student): "I see
+  // him as a composer" drew a sum sign, "I have him as a student" drew mu, "AP music theory",
+  // "half an hour", "three to four hours" drew 3 : 4, "and be really successful" drew b,
+  // "Muhammad and I are talking" drew i.
+  t = t.replace(/\b(see|saw|have|had|give|gave|tell|told|ask|asked|let|help|with|for|to|about|like|know) (him|her|them)\b/gi, (m, v, h) => `zqw${v.toLowerCase()}qz zqw${h.toLowerCase()}qz`);
+  t = t.replace(/\bAP (?=music|calculus|calc\b|statistics|stats\b|physics|chemistry|biology|class|classes|exam|test|course|courses|students?)/g, 'zqwapqz ');
+  t = t.replace(/\bhalf (an|a) (hour|minute|second|day|mile|inch|year|cup|dozen)\b/gi, (m, a, n) => `zqwhalfqz zqw${a.toLowerCase()}qz zqw${n.toLowerCase()}qz`);
+  t = t.replace(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten) to (\d+|two|three|four|five|six|seven|eight|nine|ten) (?=hours|minutes|days|weeks|months|years|times a\b|people|students)/gi, '$1 zqwtoqz $2 ');
+  t = t.replace(/\b(and|to|will|would|can|could|should|must|might|gonna) be (?=really|very|more|less|able|careful|sure|successful|ready|good|easy|hard|fine|done)\b/gi, '$1 zqwbeqz ');
+  t = t.replace(/\b([A-Z][a-z]+) and I (?=are|were|will|have|can|did|do)\b/g, '$1 and zqwordi ');
+  // Round 52, trigonometry and factoring lessons: "the sis of 330" is cis; "23 pi 24s" is 23 pi
+  // over 24; "2 and negative 2 is a 0 pair" drew a_0; "the xi's" are the x's.
+  t = t.replace(/\b(?:the )?(?:sis|cis|cyst|assists) of (?:what is that )?(?=\d|theta|x\b|pi\b|negative)/gi, 'cis of ');
+  t = t.replace(/\bpi (\d{1,2})s\b/gi, 'pi over $1');
+  t = t.replace(/\ba (0|zero) (pair|pairs)\b/gi, 'zqwaqz zqwzeroqz zqw$2qz');
+  t = t.replace(/\bxi's\b/gi, "x's");
+  // Round 53, word problems: "a one-time fee of $250" drew phi (the grammar reads fee as phi).
+  t = t.replace(/\b((?:one[- ]time|monthly|membership|entry|flat|late|annual|yearly|sign[- ]up|delivery|rental) )fees?\b|\bfee(?= (?:of|is|was) \$?\d)/gi, (m, pre) => `${pre || ''}zqwfeeqz`);
+  // Round 54, trigonometry lessons: "Pi 15th" is pi over 15; "negative 3pi fifths"; "non divided
+  // by 1.8" is nine; "sine of two t is a double angle" drew a_2; "minus tells you to the right
+  // plus tells you to the left" lost its words.
+  t = t.replace(/\b(\d)pi\b/gi, '$1 pi');
+  t = t.replace(/\bpie (?=fifths|thirds|fourths|halves|sixths|eighths)/gi, 'pi ');
+  t = t.replace(/\b(pi|pie) (\d{1,2})(?:th|ths)\b/gi, 'pi over $2');
+  t = t.replace(/\bnon (?=divided by \d)/gi, '9 ');
+  t = t.replace(/\b(is|it's|its|use|using|have|with|for) a (double|half) angle\b/gi, (m, v, d) => `${v} zqwaqz zqw${d.toLowerCase()}qz zqwangleqz`);
+  t = t.replace(/\b(minus|plus|negative|positive) tells you (to the (?:right|left)|(?:up|down|left|right))\b/gi, (m, sgn, dir) => `zqw${sgn.toLowerCase()}qz zqwtellsqz zqwyouqz ${dir.split(' ').map((w) => `zqw${w.toLowerCase()}qz`).join(' ')}`);
+  // Round 55, proportional relationships and rational functions: "your graph will never cross a
+  // vertical asymptote" lost "cross" and drew a; "what can x not be" drew x_0; "I bought two
+  // tickets" drew i beta; "precal".
+  t = t.replace(/\b(cross|crosses|crossing|touch|touches) (a|the) (?=vertical|horizontal|slant|oblique|x[- ]axis|y[- ]axis|line|graph|asymptote)/gi, (m, v, a) => `zqw${v.toLowerCase()}qz ${/^a$/i.test(a) ? 'zqwaqz' : 'zqwtheqz'} `);
+  t = t.replace(/\b([xyn]) not (?=be\b|equal\b)/gi, '$1 zqwordnot ');
+  t = t.replace(/\bI (?=(?:bought|spent|paid|sold|earned|saved|walked|drove|ran|ate|read for) )/g, 'zqwordi ');
+  t = t.replace(/\bpre ?calc?\b/gi, 'zqwprecalcqz');
+  // Round 56, proportional tables and rational functions: "x's and Wise" are x's and y's; "ex
+  // intercept"; "what am I going to put here" drew i; "Mr hand" drew m r.
+  t = t.replace(/\bx's and wise\b/gi, "x's and y's");
+  t = t.replace(/\bex[- ](?=intercepts?\b|axis\b|values?\b|coordinates?\b)/gi, 'x ');
+  t = t.replace(/\b(am|should|shall) I\b/g, '$1 zqwordi');
+  t = t.replace(/\b(Mr|Mrs|Ms)\.? (?!squared|cubed|over|plus|minus|times|equals|is|to|divided|omega|theta|sub|and|or)(?=[a-z]{3,}\b)/g, (m, h) => `zqw${h.toLowerCase()}qz `);
+  // Round 57, homework show talk: "look at this table and see is this relationship" drew c;
+  // "and be the winners" drew b; "the same PC"; a web address ending ". org".
+  t = t.replace(/\b(and|to|we'll|you'll|can) see (?=is (?:this|that|it|there)|if|what|how|whether|which|who|why|where)\b/gi, '$1 zqwseeqz ');
+  t = t.replace(/\b(and|to|will|would|can|could|should|must|might|gonna) be (?=the (?:winners?|same|first|last|best|one)|a (?:winner|good|great|little))\b/gi, '$1 zqwbeqz ');
+  t = t.replace(/\b(a|the|same|my|your|new) PC\b/g, '$1 zqwpcqz');
+  t = t.replace(/\.\s?(org|com|edu|net)\b/gi, ' zqwdotqz zqw$1qz');
+  // Round 8 (MIT 8.01 lecture 22): "our 0 equals 9000 kilometers" is r naught; "almost infinity
+  // not quite" keeps its "not"; "I will be more specific" is the speaker.
+  t = t.replace(/\bour (0|zero|naught|not)\b(?= (?:equals|=|is|was|of)\b)/gi, 'r naught');
+  t = t.replace(/\bnot (?=(?:quite|really|exactly|necessarily|always|only|even|yet|very|so|too|that)\b)/g, 'zqwordnot ');
+  // ("x to the i would be", "a sub i will be", "i will equal v over r" are the letter.)
+  t = t.replace(/(?<!\b(?:the|sub|index|current|each|every|sum over) )\b[Ii] (?=(?:will|would|could|should|need|want|can|cannot|can't|won't|must|may|might)\b(?! (?:equal|be equal)\b))/g, 'zqwordi ');
   // "Linda squared minus trace of a Linda" is lambda (MIT 18.03), when the sentence has math in it.
   if (/\bL[iy]nda\b/.test(t) && /\b(squared|minus|plus|equals|trace|determinant|times|eigen\w*|matrix)\b|[=+]/i.test(t)) t = t.replace(/\bL[iy]nda\b/g, 'lambda');
   t = t.replace(/\begg and (value|vector)(s?)\b/gi, 'eigen$1$2');
@@ -153,6 +662,8 @@ export function fixChromeText(text) {
   t = t.replace(/\b(\d{1,2}):00\b(?! ?(?:a\.?m|p\.?m|o'clock)\b)/gi, '$1');
   // The article before a number or a root is a word: "we get a root 3", "that's a pi over 2",
   // "I get a 2 to the k", "pulled out a factor of two", "times an x squared", "times a constant".
+  // "root 3 over 2 times 2 we get a root 3": a product and its result; the grammar writes the equals sign.
+  t = t.replace(/\b(times (?:\d+|[a-z])) we get a (?=(?:(?:square |cube )?root|pi over|\d)\b)/gi, '$1 we get ');
   t = t.replace(/\b(get|gets|got|have|has|take|takes|that's|it's|out|is just|with) a (?=(?:(?:square |cube )?root|pi over|factor of|\d+ to the)\b)/gi, '$1 zqwaqz ');
   t = t.replace(/\bfactor of (?=(?:\d+|one|two|three|four|five|six|ten|[a-z])\b)/gi, 'zqwfactorqz zqwofqz ');
   t = t.replace(/\b(times|by|have|get|or) a constant\b(?! (?:c|k|of)\b)/gi, '$1 zqwaqz zqwconstantqz');
@@ -227,6 +738,8 @@ export function fixChromeText(text) {
     || /\b(?:sodium|potassium|lithium|silver|hydrogen|zinc|copper|iron|calcium|magnesium|aluminum|barium|lead)(?: (?:\d|one|two|three))?$/i.test(x);
   t = t.replace(/\b(\w{2,6})( \1\b)+/gi, (m, word, rep, off, whole) => (/^(dot|prime|that|had|very|long)$/i.test(word)
     // "mu mu zero", "kappa kappa naught": a constant times its vacuum value (permeability, permittivity)
+    // "4 minus x square square root": x squared, then the root said after its content
+    || (/^square$/i.test(word) && m.split(' ').length === 2 && /^ +root\b/i.test(whole.slice(off + m.length)) && /(?:\b[A-Za-z]|\d) $/.test(whole.slice(0, off)))
     || (/^(mu|epsilon|kappa)$/i.test(word) && rep && m.split(' ').length === 2 && /^ +(zero|naught|nought|not|sub (zero|0|naught)|0)\b/i.test(whole.slice(off + m.length)))
     || (/^(plus|minus)$/i.test(word) && /^ +(?:\d+ )?[A-Za-z]/.test(whole.slice(off + m.length))
       && (chemBefore(whole.slice(0, off).trimEnd()) || (/\b[A-Za-z]$/.test(whole.slice(0, off).trimEnd()) && /^ +(?:\d+ )?[A-Za-z] [A-Za-z]\b/.test(whole.slice(off + m.length))))) ? m : word));
@@ -246,7 +759,9 @@ export function fixChromeText(text) {
     const moving = (lw === 'ex' || lw === 'why') && X_AFTER.test(next);
     // "times are tough": an operator word that opens the sentence has nothing to multiply.
     const opener = i === 1 && /^(times|plus|minus|over|and|of)$/.test(prev);
-    if ((lw !== 'you' && MATH_BEFORE.test(prev) && !opener) || after || power || squared || bound || moving) w[i] = LETTER_WORDS[lw];
+    // "separate times are independent", "the arrival times are random": times as a noun (round 9).
+    const noun = lw === 'are' && prev === 'times' && /^(separate|different|these|those|the|many|some|all|several|other|both|most|what|which|arrival|interarrival|waiting|service|such|whose|their|our|two|three)$/i.test(w[i - 2] || '') && !/^(the|to|\d+|[a-z])$/i.test(next);
+    if ((lw !== 'you' && MATH_BEFORE.test(prev) && !opener && !noun) || after || power || squared || bound || moving) w[i] = LETTER_WORDS[lw];
   }
   t = w.join(' ');
   t = t.replace(/\b(the|this|that|which|each|every|first|second|third|last|next|other|another|no|any|same) one\b(?! (half|third|thirds|fourth|fourths|fifth|sixth|seventh|eighth|ninth|tenth|quarter|over|plus|minus|times))/gi, '$1 zqwordone');
@@ -261,6 +776,7 @@ export const DEFAULT_PIPELINE_OPTIONS = {
   danglingJoinMs: 8000, // ...or up to this long if the line stops mid-formula ("pi over 2 minus pi over 3 is")
   maxLineChars: 400,   // ...unless the line would get this long (longer lines give the converter more context)
   stickyJoin: true,    // a phrase that started on the open line stays there while it grows (no jump to its own line)
+  unsureEnd: true,     // a tentative line ending on a bare number, "a" / "I", a piece of a word or an empty formula keeps it as a word until the next word decides (holdUnsureEnd)
   maxOpenChars: 0,     // 250 = decide by the length of the open line alone (a growing phrase never jumps to its own line); 0 = old rule. Off: at 250 the held-out long-form test fell 56.1 to 53.0% and formula redraws rose (PR 59 review, 22 Dec 2026)
   fillIn: true,        // fill in parts speakers skip (dx)
   decide: true,        // context decisions: formula or talk about math (decide.js)
@@ -283,7 +799,7 @@ export class CaptionPipeline {
   setConverter(converter) { this.converter = converter; }
   setOptions(options) { Object.assign(this.opts, options); }
   setRehear(session) { this.rehearSession = session || null; }
-  clear() { this.rehearSession?.clear(); this.lines = []; this.open = null; this.hearHead = null; this.hearFixes = null; this.hearTried = null; this.hearCache = null; this.repairCache = null; }
+  clear() { this.rehearSession?.clear(); this.readMemo = null; this.lines = []; this.open = null; this.hearHead = null; this.hearFixes = null; this.hearTried = null; this.hearCache = null; this.repairCache = null; }
 
   convert(text, { final = true, excludeOpen = false, before = null, rules = true, learned = true, caseMemo = null } = {}) {
     const upTo = before ? this.lines.indexOf(before) : -1;
@@ -312,11 +828,11 @@ export class CaptionPipeline {
     if (this.opts.topicWords && rules) text = hearTopicWords(text, { contextText: past.slice(-40).map((l) => l.text).join(' ') }).text;
     // Misheard math words first (src/lib/mishear.js: known pairs and sound-alikes,
     // each checked against what the converter can read).
-    const read = (t) => safeConvert(this.converter, protectContractions(normalizeTranscript(t)), { final, context });
+    const read = (t) => this.readMath(protectContractions(normalizeTranscript(t)), final, past, context);
     let said = normalizeTranscript(this.opts.repairMisheard && rules ? this.repair(text, read) : text);
     const toSegments = (t) => {
       const decided = this.opts.decide ? decideText(t, { contextText, contextSegments: decideContext }) : t;
-      let out = restoreContractions(safeConvert(this.converter, protectContractions(decided), { final, context })).map(restoreHyphen);
+      let out = restoreContractions(this.readMath(protectContractions(decided), final, past, context)).map(restoreHyphen);
       if (this.opts.decide) out = decideSegments(restoreDecisionWords(out), { contextText, text: t, contextSegments: context });
       return out;
     };
@@ -339,6 +855,26 @@ export class CaptionPipeline {
       // capital M / N of a limit definition stay capital for the rest of that stretch of the lecture
       bound: this.boundFor(before),
       shownBefore: past.slice(-40).flatMap((l) => l.segments.filter((x) => x.type === 'math' && /[MN]/.test(x.latex)).map((x) => x.latex)) });
+  }
+
+  // The converter is asked the same words many times while a line grows (each
+  // tentative result re-reads the line, and the misheard-word checks try the
+  // same phrases again), so its answers are remembered for as long as the
+  // lines before stay as they are. The answers are frozen: nothing can change them.
+  readMath(text, final, past, context) {
+    const m = this.readMemo;
+    const last = past.slice(-3);
+    const same = m && m.converter === this.converter && m.last.length === last.length && m.last.every((seg, i) => seg === last[i].segments);
+    if (!same) this.readMemo = { converter: this.converter, last: last.map((l) => l.segments), answers: new Map() };
+    const answers = this.readMemo.answers;
+    const key = `${final ? 'F' : 'I'}${text}`;
+    let out = answers.get(key);
+    if (!out) {
+      out = deepFreeze(safeConvert(this.converter, text, { final, context }));
+      if (answers.size > 600) answers.clear();
+      answers.set(key, out);
+    }
+    return out.slice();
   }
 
   // Chrome's several guesses for one phrase: keep its first guess unless a
@@ -575,8 +1111,9 @@ export class CaptionPipeline {
     text = String(text || '').trim();
     if (!text) return null;
     const joined = this.joinWith(text, atMs, startMs);
-    if (joined) return { lineId: this.open.id, isNew: false, text: joined, segments: this.convert(joined, { final: false, excludeOpen: true, caseMemo: new Map(this.open.caseMemo || []) }) };
-    return { lineId: this.lines.length + 1, isNew: true, text, segments: this.convert(text, { final: false }) };
+    const wait = (segments, t) => (this.opts.unsureEnd ? holdUnsureEnd(segments, t) : segments);
+    if (joined) return { lineId: this.open.id, isNew: false, text: joined, segments: wait(this.convert(joined, { final: false, excludeOpen: true, caseMemo: new Map(this.open.caseMemo || []) }), joined) };
+    return { lineId: this.lines.length + 1, isNew: true, text, segments: wait(this.convert(text, { final: false }), text) };
   }
 
   // Optional "smart fix": ask an on-device language model to re-read the
@@ -684,7 +1221,7 @@ export function protectContractions(text) {
   return text.replace(/\b[Ii]['\u2019](m|ll|d|ve)\b/gi, (_, tail) => CONTRACTIONS[tail.toLowerCase()] || `I'${tail}`);
 }
 export function restoreContractions(segments) {
-  const back = (t) => t.replace(/zqcontract(im|ill|id|ive)/g, (_, w) => `I\u2019${w.slice(1)}`).replace(/zqwordone/g, 'one').replace(/zqwordqty/g, 'quantity').replace(/zqwordi\b/g, 'I').replace(/zqw([a-z]+)qz/g, '$1').replace(/zqwordnot/g, 'not');
+  const back = (t) => t.replace(/zqcontract(im|ill|id|ive)/g, (_, w) => `I\u2019${w.slice(1)}`).replace(/zqwordone/g, 'one').replace(/zqwordqty/g, 'quantity').replace(/zqwordi\b/g, 'I').replace(/zqwsanqz zqw([a-z]+)qz/g, (_, c) => 'San ' + c[0].toUpperCase() + c.slice(1)).replace(/zqwapqz/g, 'AP').replace(/zqwpcqz/g, 'PC').replace(/ ?zqwdotqz zqw([a-z]+)qz/g, '.$1').replace(/zqwtvqz/g, 'TV').replace(/zqw(mrs?|ms|dr)qz/g, (_, h) => h[0].toUpperCase() + h.slice(1) + '.').replace(/zqwtshirt(s?)qz/g, 'T-shirt$1').replace(/zqw(eoc|fsa|fcat)qz/g, (_, h) => h.toUpperCase()).replace(/zqw([a-z]+)qz/g, '$1').replace(/zqwordnot/g, 'not');
   return segments.map((s) => {
     if (s.type === 'text') return { ...s, text: back(s.text) };
     const out = { ...s };
@@ -750,7 +1287,12 @@ export function demoteTrivialMath(segments) {
     if (talk && listed) return [{ ...s, latex: listed[1], spoken: listed[1] }, { type: 'text', text: ' and infinity' }];
     // A bare operator name is the word, not a formula ("has its minimum", "and so on" drawn
     // as \min and three dots; real Chrome, 22 Dec).
-    const bare = latex.match(/^\s*\\(min|max|lim|sup|inf|det|gcd|ldots|cdots|dots|arg|deg|dim|ker)\s*$/) || (/^\s*\\operatorname\{tr\}\s*$/.test(latex) ? [latex, 'tr'] : null);
+    const bare = latex.match(/^\s*\\(min|max|lim|sup|inf|det|gcd|ldots|cdots|dots|arg|deg|dim|ker)\s*$/) || (/^\s*\\operatorname\{tr\}\s*$/.test(latex) ? [latex, 'tr'] : null) || latex.match(/^\s*\\operatorname\{(rank|span|nullity)\}\s*$/);
+    // "square root" said alone before a pause: the words, not an empty root sign (round 22).
+    if (/^\s*\\sqrt\{\s*\}\s*$/.test(latex)) return { type: 'text', text: 'square root' };
+    // "div and curl of this field": a lone curl or div sign with nothing after it is the word (round 32).
+    if (/^\s*\\nabla\s*\\times\s*$/.test(latex) && !/\b(?:del|nabla)\b/i.test(s.spoken || '')) return { type: 'text', text: /^[a-z ]+$/i.test((s.spoken || '').trim()) ? s.spoken : 'curl' };
+    if (/^\s*\\nabla\s*\\cdot\s*$/.test(latex) && !/\b(?:del|nabla)\b/i.test(s.spoken || '')) return { type: 'text', text: /^[a-z ]+$/i.test((s.spoken || '').trim()) ? s.spoken : 'div' };
     if (bare && talk) {
       const WORDS = { min: 'minimum', max: 'maximum', lim: 'limit', sup: 'supremum', inf: 'infimum', det: 'determinant', tr: 'trace', gcd: 'gcd', ldots: 'and so on', cdots: 'and so on', dots: 'and so on', arg: 'argument', deg: 'degree', dim: 'dimension', ker: 'kernel' };
       return { type: 'text', text: /^[a-z ,']+$/i.test((s.spoken || '').trim()) ? s.spoken : WORDS[bare[1]] };
@@ -772,6 +1314,38 @@ export function demoteEmptyGroups(segments) {
 function restoreHyphen(s) {
   if (s.type === 'text') return s.text.includes('\u2011') ? { ...s, text: s.text.replace(/\u2011/g, '-') } : s;
   return s.spoken && s.spoken.includes('\u2011') ? { ...s, spoken: s.spoken.replace(/\u2011/g, '-') } : s;
+}
+
+// A tentative line can end on something that cannot be judged until the next
+// word comes: a bare number or "a" / "I" ("these 2 ... integrals", "this is a
+// ... pretty easy integral"), a piece of a word the recognizer has not finished
+// ("lar" before "larger", read as l·a·r), or a formula with nothing in it yet
+// (a square root of nothing). Drawn as a formula it sits there, sometimes for
+// seconds, and then turns back into a word. So in a tentative line such an end
+// stays the word it was heard as; the next word, or the final result, decides.
+// Nothing is held back and final lines are not touched.
+export function holdUnsureEnd(segments, text) {
+  const n = segments.length;
+  const last = segments[n - 1];
+  if (!last || last.type !== 'math') return segments;
+  const word = String(text).trim().split(/\s+/).pop() || '';
+  const latex = String(last.latex || '').trim();
+  let as = null;
+  if (/^\d+$/.test(latex) && /^(\d+|[a-z]+)$/.test(word)) as = word;
+  else if (/^[ai]$/.test(latex) && /^[aAI]$/.test(word)) as = word;
+  else if (/^[a-z]{2,}$/.test(latex) && word === latex) as = word;
+  else if (/\{\}/.test(latex) && last.spoken) as = last.spoken;
+  if (as == null) return segments;
+  const out = segments.slice(0, n - 1);
+  const before = out[out.length - 1];
+  if (before && before.type === 'text') out[out.length - 1] = { ...before, text: `${before.text.replace(/\s+$/, '')} ${as}` };
+  else out.push({ type: 'text', text: out.length ? ` ${as}` : as });
+  return out;
+}
+
+function deepFreeze(x) {
+  if (x && typeof x === 'object' && !Object.isFrozen(x)) { Object.freeze(x); for (const v of Object.values(x)) deepFreeze(v); }
+  return x;
 }
 
 function mathOf(segments) {

@@ -91,37 +91,111 @@ const COMMON = new Set((
   + ' wrong wrote xy yeah yes yet you your yourself zero'
 ).split(' '));
 
+// 23 Dec: ordinary words swapped for a topic word on correct transcripts ("polar coordinate" -> gradient, "a function of meters" -> matrices,
+// "will remain same" -> riemann sum). Added: every word heard in two or more of the 46 tuning lectures (tuning-2, -3, -4, -hs), and "remain".
+for (const w of (
+  'aap aapke above absolute absolutely accept according across actual added adding addition adjacent against agree algebra allowed allows alright alrighty'
+  + ' aluminum amare amplitude anymore anyone apart apne applicable application applying appreciate approach arent argument arrived arrow arthur asking'
+  + ' assignment assume assuming assumption attention automatically available aware bad ball basis batteries beautifully became beginning behavior behind'
+  + ' bell bernoulli beta biggest bill binomial block book boring bounded bracket brackets break breaking bring brought build business button bye calculated'
+  + ' calculator caller calling came camera canceling cant cap captures car care carefully carry cause celsius cents challenge changing chapter charge'
+  + ' charged charges chart choice choices chosen chris chunk city classical clean clever code coin collect comfortable comma common compare computation'
+  + ' concept concepts conceptually concerned confuse confused consecutive construct contains continue cool coordinate copying correspond cost couldnt count'
+  + ' covered covering create creates cross crosses cube cut dandy day deal dear decide decimal decision definitely degree degrees demonstrated denominator'
+  + ' denominators depend derivation detail details determine determined determines developed deviation device dice didnt differ dimensionless direct'
+  + ' disappears discuss discussed distributive division doesnt domain dont drawing dummy dynamics earlier easily east edges effect electric eliminate'
+  + ' elimination energy engineering enter entered environmental epsilon equilateral equivalent eraser etc eventually everyone exact excellent excited'
+  + ' excuse expand expectations explain exponent exponents extended extreme face factored fair false familiar family famous fancy fashion favorite feel'
+  + ' fifth fifths figured fill final finish flat flip follow follows forgot formal formally forth forward forwards frequencies friend friends full fun'
+  + ' funny future game gas gave generate geometrical giving gotta gotten grade graphical graphing greater ground guarantee guessing hai halfway ham handy'
+  + ' hannah harder hasnt havent head heads hear heard hello helping hence hes hey high him hint his hit hmm hold home homework homogeneous horizontal'
+  + ' horizontally horrible hours however huge huh hum hundred hypotenuse ice ignore ill image imagine immediately improvement include includes including'
+  + ' increase independence inequality integrated intercept intercepts interpret intersect introduce intuitive involving iron irrelevant isnt isolate issue'
+  + ' itll ive job jump kappa kar karenghe karna karthi key kha kids killing knew kuham kya lab land laplace largest learn leg lesson letter light likewise'
+  + ' list live living location logarithm longer looked loud love lucky maggie magic magnetic magnitude maintain man marco match matches math mathematical'
+  + ' mathematicians mathematics meant measurement measurements mechanics mein memorize mess messy metal meters middle mirror miss missing mode money motion'
+  + ' moved multiplication multiplied myself naught necessarily needed night nikal nine none norm nose note notes noticed numerator observation observations'
+  + ' obtain obtained obtaining occur onto oops options orbit ordered orthogonal outcome outcomes overall own oxide paas page pair pairs paper parallel'
+  + ' parentheses particle particles pass passes passing past pattern pay paying pemdas percentage perfect perhaps period perpendicular person phone'
+  + ' physical physically physicist pick pie play please plot plugging population possibilities possibility possibly practical predict price prism proceed'
+  + ' process produce producing project proof proportional proved purchase pythagoras pythagorean quadrant quadratic quick radical radicals raise raised'
+  + ' rate ratio rational ratios ready realize recall reciprocal recommend rectangular red regular relation relationship relative relevant remain remained'
+  + ' remaining remains remembering replace replacing represent represents required result resulting results return reverse reversed review rid righty rise'
+  + ' rotate rotation round satisfy save scalar scale screen secant section seem select selected semi send separate seventh shape she shes shift short'
+  + ' shouldnt showed showing simultaneously sin sir sit sits slide sloppy slow slowly smallest solid solved solving somehow soon speak speaking speed spent'
+  + ' sphere split stand standardized stands star starting state stated states statistical statistics stay stays stick stop stored straight stuck student'
+  + ' students substituted substituting subtracting suddenly super symbol table tables talked tan teacher techniques temperature ten test tests thatd thatll'
+  + ' theory theyll theyre theyve thinking though thousand throw thus toss tosses towards track trade treat tree trial triangle triangles tried trivial'
+  + ' tuesday twelve twice typically underneath understanding unknown unless until upside utility variance variation velocities velocity versa versus'
+  + ' vertical vertically vice video visual wait wasnt watch watching water wed week went werent weve white who whos whose width wind wise within women'
+  + ' wonderful wont word worked working wouldnt yay years yellow youd youll youre youve'
+).split(' ')) COMMON.add(w);
+
 // Math words of their own that sound like a name in the lists.
 for (const w of 'subset subsets project projects probable probably vary converge converges linearly differential differentials differentially transposed inverses inverted integrated integrates orthogonally eigen eigenspace eigenfunction eigenfunctions determine determined determines'.split(' ')) COMMON.add(w);
 
 const LIST = Object.entries(TOPICS).flatMap(([topic, terms]) => Object.entries(terms).map(([term, o]) => ({
-  term, topic, key: soundKey((term === 'lambda' ? 'lamda' : term).replace(/ /g, '')), words: term.split(' ').length, math: Boolean(o.math),
+  term, topic, key: soundKey((term === 'lambda' ? 'lamda' : term).replace(/ /g, '')), words: term.split(' ').length, math: Boolean(o.math), joined: term.replace(/ /g, ''),
   after: o.after ? new RegExp(`^(?:${o.after})`, 'i') : null, before: o.before ? new RegExp(`(?:^|\\s)(?:${o.before})$`, 'i') : null,
 })));
 const TERM_WORDS = new Set(LIST.flatMap((t) => t.term.split(' ')));
 const plain = (w) => String(w || '').toLowerCase().replace(/[^a-z']/g, '');
 const known = (w) => !w || w.length < 2 || COMMON.has(w) || TERM_WORDS.has(w) || COMMON.has(w.replace(/s$/, '')) || TERM_WORDS.has(w.replace(/s$/, '')) || /'/.test(w);
-const syllables = (w) => (w.toLowerCase().replace(/e\b/, '').match(/[aeiouy]+/g) || []).length;
+const SYLLABLES = new Map();
+const syllables = (w) => {
+  let n = SYLLABLES.get(w);
+  if (n === undefined) {
+    n = (w.toLowerCase().replace(/e\b/, '').match(/[aeiouy]+/g) || []).length;
+    if (SYLLABLES.size > 20000) SYLLABLES.clear();
+    SYLLABLES.set(w, n);
+  }
+  return n;
+};
 
 // Which topics the lecture is on: at least two different signs.
-export function lectureTopics(text) {
-  const words = String(text || '').toLowerCase().match(/[a-z]+/g) || [];
+const OWN = Object.entries(SIGNS).map(([topic, signs]) => [topic, new Set([...signs, ...Object.keys(TOPICS[topic]).filter((t) => !t.includes(' '))])]);
+// The signs of each topic heard in a text. The lecture so far is the same text
+// for every tentative result of a line, so the last few answers are kept.
+const SIGNS_HEARD = new Map();
+function signsHeard(text) {
+  const asked = String(text || '');
+  let heard = SIGNS_HEARD.get(asked);
+  if (heard) return heard;
+  const words = asked.toLowerCase().match(/[a-z]+/g) || [];
+  heard = OWN.map(([, own]) => new Set(words.filter((w) => own.has(w))));
+  if (SIGNS_HEARD.size >= 6) SIGNS_HEARD.delete(SIGNS_HEARD.keys().next().value);
+  SIGNS_HEARD.set(asked, heard);
+  return heard;
+}
+// texts: one text or several parts of one (counted together).
+export function lectureTopics(...texts) {
+  const parts = texts.map(signsHeard);
   const on = new Set();
-  for (const [topic, signs] of Object.entries(SIGNS)) {
-    const own = new Set([...signs, ...Object.keys(TOPICS[topic]).filter((t) => !t.includes(' '))]);
-    const hits = words.filter((w) => own.has(w));
-    if (new Set(hits).size >= 2) on.add(topic);
-  }
+  OWN.forEach(([topic], k) => {
+    const hits = new Set();
+    for (const p of parts) for (const w of p[k]) hits.add(w);
+    if (hits.size >= 2) on.add(topic);
+  });
   return on;
+}
+const TERMS_FOR = new Map();
+function termsFor(topics) {
+  const asked = [...topics].sort().join(' ');
+  let terms = TERMS_FOR.get(asked);
+  if (!terms) {
+    terms = LIST.filter((t, i) => topics.has(t.topic) && LIST.findIndex((o) => o.term === t.term && topics.has(o.topic)) === i);
+    TERMS_FOR.set(asked, terms);
+  }
+  return terms;
 }
 
 // text -> { text, repairs }. contextText: what the lecture said before (and this line).
 export function hearTopicWords(text, { contextText = '' } = {}) {
   const words = String(text).split(/\s+/).filter(Boolean);
   const repairs = [];
-  const topics = lectureTopics(`${contextText} ${text}`);
+  const topics = lectureTopics(contextText, text);
   if (!topics.size) return { text, repairs };
-  const terms = LIST.filter((t, i) => topics.has(t.topic) && LIST.findIndex((o) => o.term === t.term && topics.has(o.topic)) === i);
+  const terms = termsFor(topics);
   const out = [];
   for (let i = 0; i < words.length; i++) {
     let best = null;
@@ -135,9 +209,9 @@ export function hearTopicWords(text, { contextText = '' } = {}) {
       if (key.length < 3) continue;
       const one = n === 1 && joined.length >= 4;
       for (const t of terms) {
-        if (joined === t.term.replace(/ /g, '') || heard.includes(t.term)) { best = null; n = 0; break; }
+        if (joined === t.joined || heard.includes(t.term)) { best = null; n = 0; break; }
         if (t.math && !one) continue;
-        if (Math.abs(syllables(joined) - syllables(t.term.replace(/ /g, ''))) > 1) continue;
+        if (Math.abs(syllables(joined) - syllables(t.joined)) > 1) continue;
         if (key[0] !== t.key[0] && soundDistance(key[0], t.key[0]) > 0.5) continue;
         const dist = soundDistance(key, t.key), rel = dist / t.key.length;
         if (rel > 0.2 || (t.key.length <= 3 && dist > 0.5)) continue;
