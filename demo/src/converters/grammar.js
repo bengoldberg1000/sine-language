@@ -256,6 +256,7 @@ const PHRASES = [
   ['integrating', { t: 'INT', v: '\\int', weak: true }], ["we're integrating", { t: 'INT', v: '\\int', weak: true }], ['we integrate', { t: 'INT', v: '\\int', weak: true }],
   ['with lower limit', { t: 'FROM' }], ['and upper limit', { t: 'TO' }], ['the second derivative of', { t: 'DERIV', order: 2 }], ['second derivative of', { t: 'DERIV', order: 2 }],
   ['the second derivative', { t: 'DERIV', order: 2 }], ['the third derivative of', { t: 'DERIV', order: 3 }],
+  ['the third derivative', { t: 'DERIV', order: 3 }], ['third derivative of', { t: 'DERIV', order: 3 }], ['the fourth derivative of', { t: 'DERIV', order: 4 }], ['the fourth derivative', { t: 'DERIV', order: 4 }], ['fourth derivative of', { t: 'DERIV', order: 4 }],
   ['arc sine', { t: 'FUNC', v: '\\arcsin' }], ['arc cosine', { t: 'FUNC', v: '\\arccos' }], ['arc tangent', { t: 'FUNC', v: '\\arctan' }], ['arc tan', { t: 'FUNC', v: '\\arctan' }],
   ['hyperbolic sine', { t: 'FUNC', v: '\\sinh' }], ['hyperbolic cosine', { t: 'FUNC', v: '\\cosh' }], ['hyperbolic tangent', { t: 'FUNC', v: '\\tanh' }],
   ['e to the power of', { t: 'ETHE' }], ['e to the power', { t: 'ETHE' }], ['e raised to the power of', { t: 'ETHE' }], ['e raised to the power', { t: 'ETHE' }], ['e raised to the', { t: 'ETHE' }],
@@ -398,6 +399,12 @@ function areaText(s) {
   // "the gamma function of n"
   s = s.replace(/\bthe (gamma|zeta|beta) function of\b/gi, 'capital $1 of').replace(/\bthe (?:riemann )?zeta function\b/gi, 'zeta');
   // "d d x of x squared" is d/dx; "d squared y d x squared" is the second derivative
+  // v1.50: "partial squared over partial x squared of u": the second partial of a single letter
+  if (/\bpartial squared (?:over|by) partial [a-z] squared\b/i.test(s)) s = s.replace(/\bpartial squared (?:over|by) partial ([a-z]) squared(?: of)? ([a-z])(?= (?:is|equals|equal|plus|minus|and)\b| *$|,)/gi, 'partial squared $2 over partial $1 squared');
+  // v1.50: the operator alone applied to an expression: "d squared over d x squared of sine x", "d cubed over d x cubed x to the fourth"
+  if (/\bd (?:squared|cubed) (?:over|by) d ?[a-z] (?:squared|cubed)\b/i.test(s)) {
+    s = s.replace(/\b(?:the (?:second|third) derivative,? )?d (squared|cubed) (?:over|by) d ?([a-z]) \1(?: of)? (?=[a-z0-9])(?!(?:is|equals|equal|and|or|we|you|the|so|then|to|in|on)\b)/gi, (m, pw, v) => `the ${pw.toLowerCase() === 'squared' ? 'second' : 'third'} derivative with respect to ${v} of `);
+  }
   s = s.replace(/\bthe second derivative,? (?=d squared [a-z] (?:over )?d [a-z] squared\b)/gi, '').replace(/\bd d ([a-z]|theta|t)(?= of\b)/gi, 'd by d$1').replace(/\bd squared ([a-z]) d ([a-z]) squared\b/gi, 'd squared $1 over d $2 squared');
   // "the integers mod n" is Z/nZ
   s = s.replace(/\bthe integers (?:mod|modulo) ([A-Za-z0-9]+)(?: Z\b)?/gi, 'Z mod $1 Z');
@@ -871,9 +878,10 @@ const FRAME_OPS = (() => {
       standard: [/\bderivative of .+ with respect to [a-z]\b/i],
       pre: (s) => s.replace(/\b(?:the )?([b-hj-z]) derivative\b(?= of\b)/i, 'the derivative with respect to $1')
         .replace(/\bd (?:by |over )?d ?([a-z]) of ([a-z])(?= ,| is\b| equals\b| *$)/i, 'the derivative of $2 with respect to $1'),
-      head: '(?:the |a )?derivative|differentiat(?:e|ing)', heads: /\b(derivatives?|differentiat\w+)\b/gi,
+      // v1.50: the order is part of the head ("the second derivative with respect to x of sine x")
+      head: '(?:the |a )?(?:(?:second|third|fourth|fifth) )?derivative|differentiat(?:e|ing)', heads: /\b(derivatives?|differentiat\w+)\b/gi,
       pieces: WRT,
-      build: (F, p) => `the derivative of ${F} with respect to ${p.v.toLowerCase()}`,
+      build: (F, p, h) => `the ${(/\b(second|third|fourth|fifth)\b/i.exec(h || '') || ['', ''])[1].toLowerCase()} derivative of ${F} with respect to ${p.v.toLowerCase()}`.replace('the  ', 'the '),
     },
     limit: {
       trigger: /\blimit\b/i,
@@ -956,7 +964,7 @@ function frameOne(s0, K) {
     }
     if (!mathOnly(F)) return s0;
   }
-  return [pre, K.build(F, piece), post].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  return [pre, K.build(F, piece, hm[2]), post].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
 }
 
 // the reader's patterns are compiled on first use (tens of ms); do it at load, not on the first integral of a lecture
@@ -3192,7 +3200,8 @@ class Parser {
         if (this.at('WRT')) {
           this.next(); const sv = this.noOfApplication; this.noOfApplication = true; const v = this.parseAtom(); this.noOfApplication = sv; if (this.at('OF')) this.next();
           const f = this.parseFactorChain();
-          return { k: 'mul', l: { k: 'frac', num: { k: 'raw', v: d }, den: { k: 'raw', v: d + ' ' + latexOf(v) } }, r: f ? { k: 'group', e: f, open: '(', close: ')' } : { k: 'raw', v: '' }, op: 'implicit' };
+          const o1 = k.order && k.order > 1 ? '^{' + k.order + '}' : '';
+          return { k: 'mul', l: { k: 'frac', num: { k: 'raw', v: d + o1 }, den: { k: 'raw', v: d + ' ' + latexOf(v) + o1 } }, r: f ? { k: 'group', e: f, open: '(', close: ')' } : { k: 'raw', v: '' }, op: 'implicit' };
         }
         if (this.at('OF')) this.next();
         // v1.19: "the derivative of x times y minus 60 with respect to y": when "with respect to"
@@ -3239,7 +3248,8 @@ class Parser {
         if (g.k === 'apply' && g.f.k === 'var' && g.arg.k !== 'apply') return { k: 'apply', f: { k: 'post', e: g.f, v: "'" }, arg: g.arg };
         // "the derivative of secant is secant tangent": the argument was not said; a teacher writes x
         for (const bf of bareTrig(g)) { bf.arg = { k: 'var', v: 'x', letter: true }; this.flag('implied-argument'); }
-        const op = { k: 'frac', num: { k: 'raw', v: d }, den: { k: 'raw', v: d + guessVariable(g) } };
+        // v1.50: "the second derivative of sine x": the order goes on the operator (it was dropped: a first derivative on screen)
+        const op = { k: 'frac', num: { k: 'raw', v: d + ord }, den: { k: 'raw', v: d + guessVariable(g) + ord } };
         // fractions and nested functions are written right after d/dx, without parentheses
         if (g.k === 'frac' || g.k === 'apply' || (g.k === 'func' && g.arg && g.arg.k === 'group')) return { k: 'mul', l: op, r: g, op: 'implicit', dop: true };
         return { k: 'mul', l: op, r: { k: 'group', e: g, open: '(', close: ')' }, op: 'implicit', dop: true };
