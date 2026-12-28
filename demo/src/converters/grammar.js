@@ -1323,7 +1323,25 @@ function laLex(toks, opts) {
       const t = toks[k], a = toks[k + 1], pv = toks[k - 1];
       if (!isL(t) || /^[eijkn]$/.test(t.v) || (pv && ['POW', 'ETHE', 'SUB'].includes(pv.t))) continue;
       if ((dig(a) && !(toks[k + 2] && ['NUM', 'FRAC'].includes(toks[k + 2].t))) || a.t === 'SUB') { numbered.add(t.v); continue; }
+      // v1.51: "3 t i hat plus 2 t j hat": a letter with a hat after it is a unit vector, not an index
+      if (isL(a, /^[ijk]$/) && toks[k + 2] && toks[k + 2].t === 'POST' && toks[k + 2].v === 'hat') continue;
       if (isL(a, /^[ijkn]$/) && !a.capital && !(toks[k + 2] && ['SUB', 'OF'].includes(toks[k + 2].t))) { occ.push(k); count.set(t.v, (count.get(t.v) || 0) + 1); }
+    }
+    // v1.51: "cosine of t i hat plus sine of t j hat": the function takes the one letter, the unit vector stands outside
+    for (let k = toks.length - 5; k >= 0; k--) {
+      if (toks[k].t === 'FUNC' && toks[k + 1].t === 'OF' && (isL(toks[k + 2]) || (toks[k + 2].t === 'VAR' && toks[k + 2].greek)) && !/^[ijk]$/.test(toks[k + 2].v) && isL(toks[k + 3], /^[ijk]$/) && toks[k + 4].t === 'POST' && toks[k + 4].v === 'hat') {
+        toks.splice(k + 3, 0, R()); toks.splice(k + 1, 1, L());
+      }
+    }
+    // v1.51: "v x i hat plus v y j hat": the component named by x, y, z in front of its unit vector is a subscript
+    for (let k = toks.length - 4; k >= 0; k--) {
+      if (isL(toks[k], /^[vafpr]$/i) && isL(toks[k + 1], /^[xyz]$/) && isL(toks[k + 2], /^[ijk]$/) && toks[k + 3].t === 'POST' && toks[k + 3].v === 'hat' && !(toks[k - 1] && ['POW', 'ETHE', 'SUB', 'VAR'].includes(toks[k - 1].t))
+        && 'xyz'.indexOf(toks[k + 1].v) === 'ijk'.indexOf(toks[k + 2].v)) toks.splice(k + 1, 0, SUBT());
+    }
+    // "v x of t i hat plus v y of t j hat": the same with the component as a function of t
+    for (let k = toks.length - 6; k >= 0; k--) {
+      if (isL(toks[k], /^[vafpr]$/i) && isL(toks[k + 1], /^[xyz]$/) && toks[k + 2].t === 'OF' && isL(toks[k + 3], /^t$/) && isL(toks[k + 4], /^[ijk]$/) && toks[k + 5].t === 'POST' && toks[k + 5].v === 'hat'
+        && !(toks[k - 1] && ['POW', 'ETHE', 'SUB', 'VAR'].includes(toks[k - 1].t)) && 'xyz'.indexOf(toks[k + 1].v) === 'ijk'.indexOf(toks[k + 4].v)) toks.splice(k + 1, 0, SUBT());
     }
     for (let q = occ.length - 1; q >= 0; q--) {
       const k = occ[q]; const b = toks[k].v;
