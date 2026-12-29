@@ -142,7 +142,8 @@ function spokenStyleText(text) {
   }
   // a year: "in nineteen eighty nine" is 1989, not 19, 89; "your half angle"; a doubled article "a a fraction"
   t = t.replace(/\b(your|the|a|this|that|our) half angle\b/gi, '$1 zqwhalfqz angle');
-  t = t.replace(/\b(up|have|got|get|is|it's|write|as|with|make) a a (?=[a-z]{3,})/gi, '$1 a ');
+  // Not before an operator word: "a plus 0 is a a times 1 is a" is the letter a, then a new statement.
+  t = t.replace(/\b(up|have|got|get|is|it's|write|as|with|make) a a (?=[a-z]{3,})(?!(?:times|plus|minus|over|equals?|squared|cubed|divided|prime|transpose|inverse|sub|hat|bar|dot|cross|naught|and|comma)\b)/gi, '$1 a ');
   // lower-case "tv", "t shirt"; a hummed "mm" / "mhm" is not m times m
   t = t.replace(/\b(on|the|a|your|my|watch(?:ing)?) tv\b/g, '$1 TV').replace(/\bt shirts?\b/g, (m) => `T-${m.slice(2)}`);
   t = t.replace(/(^|[.?!,] |\b(?:yeah|okay|ok|so|well|and) )(mm+|mhm+|mm hmm|uh huh)(?= |$)/gi, (m, pre, w) => `${pre}zqw${w.toLowerCase().replace(/ /g, '')}qz`);

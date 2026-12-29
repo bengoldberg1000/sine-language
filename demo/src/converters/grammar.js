@@ -1209,6 +1209,43 @@ function readNumber(words, i) {
   return { value, next: j, src: words.slice(i, j).map(x => x.w).join(' ') };
 }
 
+/* v1.52: two statements said back to back with no "and" ("x times x is x squared x times minus 2 is minus 2 x",
+   "f of 1 equals 3 f of 2 equals 5"): the second one starts where the opening of the first is said again, or where
+   the result just given is said again as the start of the next line ("x plus x is 2 x 2 x plus x is 3 x"). */
+function runTogether(toks) {
+  const same = (a, b) => !!a && !!b && a.t === b.t && a.v === b.v && String(a.src || '').toLowerCase() === String(b.src || '').toLowerCase();
+  const isEq = (t) => !!t && t.t === 'REL' && t.v === '=';
+  const atom = (t) => !!t && ['NUM', 'VAR', 'POW', 'POST'].includes(t.t);
+  for (let r1 = 1; r1 < toks.length; r1++) {
+    if (!isEq(toks[r1])) continue;
+    let r2 = r1 + 1; while (r2 < toks.length && !isEq(toks[r2]) && !['COMMA', 'AND', 'WORD', 'FILLER', 'REL', 'INT', 'BIGOP', 'LIM'].includes(toks[r2].t)) r2++;
+    if (!isEq(toks[r2])) continue;
+    let s = r1; while (s > 0 && !['COMMA', 'AND', 'WORD', 'FILLER', 'REL'].includes(toks[s - 1].t)) s--;
+    const L1 = toks.slice(s, r1);
+    let cut = -1;
+    // the opening of the first statement again: "x times ... x times", "f of ... f of"
+    if (L1.length >= 2 && (L1[0].t === 'VAR' || L1[0].t === 'NUM') && (L1[1].t === 'OF' || (L1[1].t === 'OP' && ['*', '+', '-'].includes(L1[1].v)))) {
+      for (let p = r1 + 2; p + 1 < r2; p++) {
+        if (!same(toks[p], L1[0]) || !same(toks[p + 1], L1[1])) continue;
+        // "x plus 1 equals 2 x plus 1 equals ...": a number in front of the letter is its coefficient, one chain
+        if (L1[1].t === 'OP' && L1[1].v !== '*' && toks[p - 1].t === 'NUM' && L1[0].t === 'VAR') continue;
+        if (!atom(toks[p - 1])) continue;
+        cut = p; break;
+      }
+    }
+    // the result said again as the start of the next line: "... is 2 x 2 x plus x is ..."
+    if (cut < 0) {
+      const m = r2 - r1 - 1;
+      for (let n = 1; 2 * n < m && cut < 0; n++) {
+        let ok = true;
+        for (let q = 0; q < n && ok; q++) ok = atom(toks[r1 + 1 + q]) && same(toks[r1 + 1 + q], toks[r1 + 1 + n + q]);
+        if (ok && toks[r1 + 1 + 2 * n].t === 'OP' && toks.slice(r1 + 1, r1 + 1 + n).some((t) => t.t === 'VAR')) cut = r1 + 1 + n;
+      }
+    }
+    if (cut > 0) { toks.splice(cut, 0, { t: 'COMMA', src: '', implied: true }); r1 = cut; }
+  }
+}
+
 /* Linear algebra notation (R22): token rewrites that need neighbours. */
 function laLex(toks, opts) {
   if (!on(opts, 'R22')) return;
@@ -1773,6 +1810,7 @@ function postLex(toks, opts) {
       if (!farInt) { toks.splice(k + 7, 0, { t: 'RPAR', src: '' }); toks.splice(k, 0, { t: 'LPAR', src: '' }); } break;
     }
   }
+  runTogether(toks);
   laLex(toks, opts);
   statLex(toks, opts);
   intLex(toks, opts);
