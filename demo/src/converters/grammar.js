@@ -312,6 +312,15 @@ function numberWords(s) {
 function cleanText(raw) {
   let s = ' ' + String(raw || '') + ' ';
   s = numberWords(s);
+  // v1.55: formulas everyone meets, where the words alone group wrongly (mobile test run, 29 Dec)
+  // "1 plus 1 over n to the n": the whole sum is raised, (1 + 1/n)^n, when the bottom and the power are the same letter
+  if (/\bplus (?:1|one|[a-z]) over [a-z] (?:all )?(?:raised )?to the\b/i.test(s)) s = s.replace(/(?<!\b(?:quantity|paren|parenthesis) )\b(1|one) plus (1|one|[a-z]) over ([a-z]) (?:all )?(?:raised )?to the (?:power (?:of )?)?(\3(?: t)?)(?= (?:th )?(?:power )?(?:equals|is|goes|approaches|converges|as|,|\.|$)| *$)/gi, 'open paren 1 plus $2 over $3 close paren to the $4');
+  // "e to the minus lambda lambda to the k (over k factorial)": the letter said twice ends the power
+  if (/\be to the (?:minus|negative) (\w+) \1 to the\b/i.test(s)) s = s.replace(/\be to the (?:minus|negative) (lambda|mu|[a-z]) \1 to the ([a-z]) over \2 factorial\b/gi, 'e to the minus $1 times $1 to the $2 all over $2 factorial').replace(/\be to the (?:minus|negative) (lambda|mu|[a-z]) \1 to the\b/gi, 'e to the minus $1 times $1 to the');
+  // "1 over a arctan x over a": (1/a) arctan(x/a), when the same letter is under both
+  if (/\bover [a-z] (?:arc ?\w+|inverse \w+) (?:of )?[a-z] over\b/i.test(s)) s = s.replace(/\b(1|one) over ([a-z]) (arc ?(?:tan|tangent|sine?|secant|sec)|inverse (?:tangent|sine|secant)) (?:of )?([a-z]) over \2\b(?! (?:squared|cubed|to the|times|[a-z]\b))/gi, '1 over $2 times $3 of open paren $4 over $2 close paren');
+  // "lambda 1 x 1": the eigenvector with the same number as its eigenvalue
+  if (/\b(?:lambda|mu|sigma) \d [xvu] \d\b/i.test(s)) s = s.replace(/\b(lambda|mu|sigma) (\d) ([xvu]) \2\b(?! ?\d)/gi, '$1 $2 $3 sub $2');
   // v1.34: "taking A to R", "elimination takes A to U", "took I to E": one thing carried to another is an arrow
   if (/\b(?:taking|takes|took|take|sends|sending|sent|carries|carrying|brings|bringing|brought) [a-z] to [a-z]\b/i.test(s)) s = s.replace(/\b(taking|takes|took|take|sends|sending|sent|carries|carrying|brings|bringing|brought) ([a-z]) to ([a-z])\b(?! (?:be|the|a|an|get|find|see|make|do|have|squared|cubed|to|of|sub|prime|over|plus|minus|times|equals)\b)/gi, (m, v, x, y) => (x.toLowerCase() === 'a' && !/^[A-Z]$/.test(x) && /^(?:take|took)$/i.test(v) && false ? m : `${v} ${x} goes to ${y}`));
   // v1.32: Green's theorem as Chrome writes it: "nx minus my dA" is N sub x minus M sub y
@@ -703,6 +712,48 @@ function wordingText(s0) {
   return s.replace(/\s+/g, ' ').trim();
 }
 
+const INT_NUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+function integralWords(s) {
+  return s.replace(/\b(1st|2nd|3rd)(?= (?:integral|one|from|limits?|bounds?|goes|going|is|being|runs|,|and|of)\b| ?$)/gi, (m) => ({ '1st': 'first', '2nd': 'second', '3rd': 'third' })[m.toLowerCase()])
+    .replace(/\b(from|to) (one|two|three|four|five|six|seven|eight|nine|ten)\b(?= (?:to|for|and|of|the|then)\b| ?[,.]| ?$)/gi, (m, a, n) => `${a} ${INT_NUM[n.toLowerCase()]}`);
+}
+function unglueDiffs(s) {
+  // one word, or two or three words in a row ("yZDZ DXDY"): letters, then differentials
+  const DV = 'xyztruvsw';
+  const ONE = `[a-z]{0,3}?(?:d[${DV}])+`;
+  s = s.replace(new RegExp(`\\b${ONE}(?: ${ONE}){0,2}\\b`, 'gi'), (m) => {
+    const parts = m.split(' ').map((w) => new RegExp(`^([a-z]{0,3}?)((?:d[${DV}])+)$`, 'i').exec(w));
+    const pairs = parts.reduce((n, x) => n + x[2].length / 2, 0);
+    if (pairs < 2 || /^(duds|dvds)$/i.test(m)) return m;
+    // every word must look glued: capitals inside it, or nothing but differentials
+    if (!parts.every((x) => /[A-Z]/.test(x[0].slice(1)) || (!x[1] && x[2].length >= 4) || (!x[1] && parts.length > 1))) return m;
+    if (parts.length === 1 && parts[0][1] && !/[A-Z]/.test(m.slice(1)) && pairs < 3) return m;
+    return parts.map((x) => [...x[1].toLowerCase().split(''), ...x[2].toLowerCase().match(/d./g)].join(' ')).join(' ');
+  });
+  return s;
+}
+// v1.54 (Apple Speech): the end of an integral spelled letter by letter with commas, "x squared, YZ, Z, Z, D, X, D, Y":
+// a run of short letter groups that ends in "D, X" pairs is the letters and the differentials. A multiple integral
+// that is then one differential short, with a letter said twice just before them, had its "d" heard as that letter ("y z, z, z, dx dy" = y z dz dx dy).
+function spelledDiffs(s) {
+  if (!/\bintegra/i.test(s)) return s;
+  return s.replace(/(,? ?)\b((?:[A-Za-z]{1,3} ?, ?){2,}(?:[Dd] ?, ?[A-Za-z](?: D[XYZTRUVSW])?|D[XYZTRUVSW]))\b(?! ?, ?[A-Za-z]\b ?,)/g, (m, lead, run, at) => {
+    const g = run.split(/ ?, ?| /);
+    if (!g.every((x) => /^[A-Z]{1,3}$/.test(x) || /^[a-z]$/.test(x))) return m;
+    const out = []; let nd = 0;
+    for (let i = 0; i < g.length; i++) {
+      if (/^d$/i.test(g[i]) && i + 1 < g.length && /^[xyztruvsw]$/i.test(g[i + 1])) { out.push('d' + g[i + 1].toLowerCase()); nd++; i++; }
+      else if (/^D[XYZTRUVSW]$/.test(g[i]) && (nd || i === g.length - 1)) { out.push(g[i].toLowerCase()); nd++; } // "D, X, DY"
+      else { if (nd) return m; out.push(...g[i].toLowerCase().split('')); }
+    }
+    if (nd < 2) return m; // one "d, x" can be a list of names ("the points a, b, c, d, x")
+    const need = /\btriple integral\b/i.test(s.slice(0, at)) ? 3 : /\bdouble integral\b/i.test(s.slice(0, at)) ? 2 : 0;
+    const k = out.length - nd;
+    if (need === nd + 1 && k >= 2 && out[k - 1] === out[k - 2] && /^[xyztruvsw]$/.test(out[k - 1])) out.splice(k - 2, 2, 'd' + out[k - 1]); // "Z, Z" is what was heard for "d z"
+    return ' ' + out.join(' ');
+  });
+}
+
 // v1.16: a double integral whose two pairs of bounds are said one after the other,
 // "the double integral from 1 to 2 for the first one and 2 to 3 for the second, of x y dx dy",
 // is the iterated integral a teacher writes: first (outer) sign first. Said before the lexer so the
@@ -747,18 +798,30 @@ function frameIntegral(s0) {
   if (frameLast[0] === s0) return frameLast[1];
   const out = frameIntegral1(s0); frameLast = [s0, out]; return out;
 }
-function frameIntegral1(s0) {
-  if (!/\b(from|between|limits?|bounds?|bottom|interval|starting)\b/i.test(s0)) return s0;
-  const STOP = 'of|and|to|the|a|an|where|with|for|as|while|then|from|between|is|are|on|at|in|up|lower|upper|limits?|bounds?|integrals?|integrate|integrating|goes|going|runs?|running|ranges?|ranging|we|first|second|inner|outer|inside|outside|bottom|top|interval|starting|ending|taken|respect|equals|zqwordone|d[a-z]|d';
+function frameIntegral1(s00) {
+  if (!/\b(from|between|limits?|bounds?|bottom|interval|starting)\b/i.test(s00)) return s00;
+  // v1.53: "the 1st integral from 0 to one, the 2nd from 2 to 4": ordinals and a number word as the recognizer writes them
+  let s0 = s00;
+  if (/\b(?:1st|2nd|3rd)\b/i.test(s0) || /\bto (?:one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(s0) || /[\w)] ?[.?!](?:\s|$)/.test(s0)) {
+    // "... from 0 to one. The 2nd from 2 to 4": a full stop before the next limit, or after the last, is not part of a limit
+    s0 = s0.replace(/([\w)]) ?[.?!](\s*)$/, '$1$2').replace(/([\w)]) ?\. (?=(?:and )?(?:the )?(?:1st|2nd|3rd|first|second|third|inner|outer|middle|inside|outside|last|innermost|outermost)(?: integral| one)?(?: (?:is|being|goes|going|runs))? from\b)/gi, '$1 , ').replace(/\b(1st|2nd|3rd)(?= (?:integral|one|from|limits?|bounds?|goes|going|is|being|runs)\b)/gi, (m) => ({ '1st': 'first', '2nd': 'second', '3rd': 'third' })[m.toLowerCase()])
+      .replace(/\b(from (?:negative |minus )?[\w.]+ to )(one|two|three|four|five|six|seven|eight|nine|ten)\b(?! (?:hundred|thousand|of|point))/gi, (m, a, n) => a + ({ one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 })[n.toLowerCase()]);
+    const out = frameIntegral2(s0);
+    return out === s0 ? s00 : out;
+  }
+  return frameIntegral2(s0);
+}
+function frameIntegral2(s0) {
+  const STOP = 'of|and|to|the|a|an|where|with|for|as|while|then|from|between|is|are|on|at|in|up|lower|upper|limits?|bounds?|integrals?|integrate|integrating|goes|going|runs?|running|ranges?|ranging|we|first|second|third|middle|last|inner|outer|inside|outside|innermost|outermost|bottom|top|interval|starting|ending|taken|respect|equals|zqwordone|d[a-z]|d';
   const W = `(?!(?:${STOP})\\b)[\\w.]+`, NEG = '(?:(?:negative|minus) )?';
   const B = `(${NEG}${W}(?: ${W}){0,3}?)`;
   const ATOM = `(${NEG}(?:\\d[\\d.]*(?: pi)?|pi|infinity|[a-z]))`;
   const V = '([a-z]|theta|phi|rho)';
-  const END = '(?= ,| of\\b| and\\b| then\\b| while\\b| where\\b| with\\b| for\\b| on\\b| in\\b| as\\b| d[a-z]\\b| d (?:theta|phi|rho)\\b| the\\b| we\\b| is\\b|$)';
+  const END = '(?= ,| of\\b| and\\b| then\\b| while\\b| where\\b| with\\b| for\\b| on\\b| in\\b| as\\b| d[a-z]\\b| d (?:theta|phi|rho)\\b| the\\b| we\\b| is\\b| *$)';
   const HI = `(?:${B}${END}|${ATOM}(?= |$))`;
   const LEAD = '((?: ,| where| as| with| while| and| for| over| then| when)*)';
   const GO = '( (?:goes|going|runs|running|ranges|ranging|varies|varying|is|being|go|run|range))?';
-  const ROLE = '(first|outer|outside|second|secant|inner|inside)';
+  const ROLE = '(first|outermost|outer|outside|second|secant|middle|third|last|innermost|inner|inside)';
   const AFTER = `(?: (?:for|on|in|as) (?:the )?${ROLE}(?: one| zqwordone| integral| 1)?)?`;
   const ranges = [], wrt = [];
   let w = ' ' + s0 + ' ';
@@ -777,7 +840,7 @@ function frameIntegral1(s0) {
   // "the inner integral goes from a to b", "the outside limits a to b", "first from a to b"
   take(`${LEAD} (?:the )?${ROLE}(?: integral| one| zqwordone)?(?: (limits?|bounds?))?${GO}( from)? ${B} (?:up )?to ${HI}`, (m) => ((m[3] || m[5]) ? { role: m[2], lo: m[6], hi: hi(m, 7) } : null));
   // "where x goes from a to b", ", x from a to b", "x between a and b"
-  take(`${LEAD} ${V}${GO} from ${B} (?:up )?to ${HI}`, (m) => ((m[1] || m[3]) ? { v: m[2], lo: m[4], hi: hi(m, 5) } : null));
+  take(`${LEAD} ${V}${GO} from ${B} (?:up )?to ${HI}`, (m) => ((m[1] || m[3] || m[2].length > 1) ? { v: m[2], lo: m[4], hi: hi(m, 5) } : null));
   take(`${LEAD} ${V}(?: is| lies| being)? between ${B} and ${HI}`, (m) => ({ v: m[2], lo: m[3], hi: hi(m, 4) }));
   // "lower limit a and upper limit b", either order
   take(`${LEAD}(?: (?:a|the))? lower (?:limit|bound)(?: is| of| equals)? ${B}(?: ,)?(?: and)?(?: (?:an|the))? upper (?:limit|bound)(?: is| of| equals)? ${HI}`, (m) => ({ lo: m[2], hi: hi(m, 3) }));
@@ -794,17 +857,20 @@ function frameIntegral1(s0) {
   take(`${LEAD}( (?:going|taken|running|evaluated|goes|that goes))? from (?:${V} (?:equals|is) )?${B} (?:up )?to (?:${V} (?:equals|is) )?${HI}${AFTER}`, (m) => ({ v: m[3] || m[5], lo: m[4], hi: hi(m, 6), role: m[8], plain: !m[1] && !m[2] && !m[3] && !m[5] && !m[8] }));
   // "between a and b"
   take(`${LEAD} between ${B} and ${HI}`, (m) => ({ lo: m[2], hi: hi(m, 3) }));
-  if (!ranges.length || ranges.length > 2) return s0;
+  // v1.53: the same range said twice ("the second from 2 to 4 and the second from 2 to 4") counts once
+  for (let i = ranges.length - 1; i > 0; i--) { const a = ranges[i], b = ranges[i - 1]; if (a.role && b.role && a.role.toLowerCase() === b.role.toLowerCase() && a.lo === b.lo && a.hi === b.hi) ranges.splice(i, 1); }
+  if (!ranges.length || ranges.length > 3) return s0;
   // every range already in the standard place ("the integral from a to b of ..."): nothing to do
-  if (ranges.every((r) => r.plain && /\bintegral\s*$/i.test(r.before.replace(/\u0001/g, '')))) return s0;
+  if (ranges.every((r) => r.plain && /\bintegral\s*$/i.test(r.before.replace(/\u0001/g, ''))) && !(ranges.length === 3 && ranges.slice(1).every((r) => /\u0001\s*$/.test(r.before)))) return s0;
   // the order of integration, when it is said in words
   take(`${LEAD} with respect to ${V}(?: first)?`, (m) => { wrt.push({ v: m[2], at: m.index }); return {}; });
   ranges.sort((p, q) => p.at - q.at); wrt.sort((p, q) => p.at - q.at);
   const r = w.replace(/\u0001/g, ' ');
   const heads = r.match(/\b(integrals?|integrate[sd]?|integrating)\b/gi) || [];
   if (heads.length !== 1) return s0;
-  const hm = /^(.*?)\b((?:the |a )?(?:definite |double |iterated )?integral|integrat(?:es?|ing))\b(.*)$/i.exec(r);
+  const hm = /^(.*?)\b((?:the |a )?(?:definite |double |triple |iterated )?integral|integrat(?:es?|ing))\b(.*)$/i.exec(r);
   if (!hm) return s0;
+  if (/triple/i.test(hm[2]) && ranges.length !== 3) return s0;
   let pre = hm[1], rest = hm[3];
   const DIFF = /\b(d[xyztruv]|d (?:theta|phi|rho))\b/gi; const diffs = []; let dm, first = -1, last = -1;
   while ((dm = DIFF.exec(rest))) { if (first < 0) first = dm.index; else if (rest.slice(last, dm.index).trim()) break; diffs.push(dm[1].replace(/^d ?/, '')); last = dm.index + dm[0].length; }
@@ -823,7 +889,20 @@ function frameIntegral1(s0) {
   const dtext = vars.map((v) => (v.length > 1 ? 'd ' + v : 'd' + v)).join(' ');
   let out;
   if (ranges.length === 1) out = `the integral from ${ranges[0].lo} to ${ranges[0].hi} of ${F} ${dtext}`;
-  else {
+  else if (ranges.length === 3) {
+    // v1.53: three ranges for a triple integral. Signs are written outer first and differentials inner first:
+    // a range that names its variable goes with that differential; "first / second / third" (or outer /
+    // middle / inner) are the signs as written, left to right; otherwise the order said.
+    if (vars.length !== 3) return s0;
+    const lc = (x) => String(x || '').toLowerCase();
+    const slot = (x) => { const k = lc(x.role); return /^(first|outer|outside|outermost)$/.test(k) ? 0 : /^(second|secant|middle)$/.test(k) ? 1 : /^(third|last|inner|inside|innermost)$/.test(k) ? 2 : -1; };
+    let order;
+    if (ranges.every((x) => x.v) && new Set(ranges.map((x) => lc(x.v))).size === 3 && ranges.every((x) => vars.map(lc).includes(lc(x.v)))) order = [2, 1, 0].map((i) => ranges.find((x) => lc(x.v) === lc(vars[i])));
+    else if (ranges.every((x) => slot(x) >= 0) && new Set(ranges.map(slot)).size === 3) order = [0, 1, 2].map((i) => ranges.find((x) => slot(x) === i));
+    else if (ranges.every((x) => !x.v && !x.role)) order = ranges;
+    else return s0;
+    out = `${order.map((x) => `the integral from ${x.lo} to ${x.hi} of`).join(' ')} ${F} ${dtext}`;
+  } else {
     if (vars.length !== 2) return s0;
     const isInner = (x) => /^(second|secant|inner|inside)$/i.test(x.role || ''), isOuter = (x) => /^(first|outer|outside)$/i.test(x.role || '');
     let [a, b] = ranges, inner, outer;
@@ -1369,6 +1448,12 @@ function laLex(toks, opts) {
       if (toks[k].t === 'FUNC' && toks[k + 1].t === 'OF' && (isL(toks[k + 2]) || (toks[k + 2].t === 'VAR' && toks[k + 2].greek)) && !/^[ijk]$/.test(toks[k + 2].v) && isL(toks[k + 3], /^[ijk]$/) && toks[k + 4].t === 'POST' && toks[k + 4].v === 'hat') {
         toks.splice(k + 3, 0, R()); toks.splice(k + 1, 1, L());
       }
+    }
+    // v1.55: "a transpose i j equals a j i": the i j entry of the transpose, (A^T)_{ij}
+    for (let k = toks.length - 4; k >= 0; k--) {
+      if (isL(toks[k]) && toks[k + 1].t === 'POST' && toks[k + 1].v === '^T' && isL(toks[k + 2], /^[ijkmn]$/) && isL(toks[k + 3], /^[ijkmn]$/) && !toks[k + 2].capital && !toks[k + 3].capital
+        && (!toks[k + 4] || toks[k + 4].t === 'REL') && !(toks[k - 1] && ['POW', 'ETHE', 'SUB', 'VAR', 'NUM'].includes(toks[k - 1].t)))
+        toks.splice(k, 4, L(), toks[k], toks[k + 1], R(), SUBT(), { ...toks[k + 2], v: toks[k + 2].v + toks[k + 3].v, src: `${toks[k + 2].src || toks[k + 2].v} ${toks[k + 3].src || toks[k + 3].v}` });
     }
     // v1.51: "v x i hat plus v y j hat": the component named by x, y, z in front of its unit vector is a subscript
     for (let k = toks.length - 4; k >= 0; k--) {
@@ -4587,11 +4672,20 @@ function convert(transcript, options = {}) {
   try {
     const opts = options || {};
     wordingOn = on(opts, 'R28');
+    // v1.55 (Apple Speech ends every piece with a full stop or question mark): sentence punctuation stands apart from the
+    // last word before any rule reads the text ("60 hertz." lost its unit, "x from 0 to 8?" its bounds)
+    if (/[A-Za-z\d)][.;!?]+(?:\s|$)/.test(String(transcript || ''))) transcript = String(transcript).replace(/([A-Za-z\d)])([.;!?]+)(?=\s|$)/g, '$1 $2');
+    // v1.53 (Ben's iPhone, Apple Speech): "x squared yZDZDXDY" is y z dz dx dy: a run of differentials glued to the letters before it
+    if (/d[xyztruvsw] ?d[xyztruvsw]/i.test(String(transcript || ''))) transcript = unglueDiffs(String(transcript));
+    if (/, ?d ?, ?[xyztruvsw]\b/i.test(String(transcript || '')) || /, ?[a-z] D[XYZTRUVSW]\b|, ?D[XYZTRUVSW]\b/.test(String(transcript || ''))) transcript = spelledDiffs(String(transcript));
     // v1.34 (real Chrome, 8.01 / 18.06): "488 plus or minus one gram": a number word after plus-or-minus before a unit is the number
     if (wordingOn && /\bplus (?:or )?minus (?:one|two|three|four|five|six|seven|eight|nine|ten) [a-z]+/i.test(String(transcript || ''))) transcript = String(transcript).replace(/\b(plus (?:or )?minus) (one|two|three|four|five|six|seven|eight|nine|ten) (?=(?:kilo|centi|milli|micro|nano)?(?:gram|meter|metre|second|newton|joule|watt|volt|amp|ohm|kelvin|degree|percent|liter|litre|mole|hertz|pascal)s?\b)/gi, (m, pm, w) => pm + ' ' + (['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'].indexOf(w.toLowerCase()) + 1) + ' ');
     if (/\b(integrals?|integrate[sd]?|integrating|sum|summation|sigma|summing|add(?:ing)? up|limit|derivative|differentiat\w+|partial\w*)\b/i.test(String(transcript || ''))) { // before the units rewrite reads "2 second" as seconds
-      const t0 = String(transcript).replace(/,/g, ' , ').replace(/\s+/g, ' ').trim(), t1 = frameOperator(frameIntegral(splitBounds(t0)));
-      if (t1 !== t0) transcript = t1;
+      const t0 = String(transcript).replace(/,/g, ' , ').replace(/\s+/g, ' ').trim();
+      // v1.55: "1st one from one to two , 2nd one from two to three": the recognizer's ordinals and number words, read as said
+      const n0 = /\bintegra/i.test(t0) && /\b(?:1st|2nd|3rd)\b|\b(?:from|to) (?:one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(t0) ? integralWords(t0) : t0;
+      const t1 = frameOperator(frameIntegral(splitBounds(n0)));
+      if (t1 !== n0) transcript = t1;
     }
     const sci = on(opts, 'R23') ? sciMark(String(transcript || '')) : null;
     if (sci && sci.slots.length) {

@@ -9,6 +9,7 @@ import { refineSegments } from './refine.js';
 import { decideText, decideSegments, restoreDecisionWords } from './decide.js';
 import { applyDescribedSteps, echoLostPower } from './steps.js';
 import { repairMisheard } from './mishear.js';
+import { recognizerSpellings } from './spellings.js';
 import { hearWithContext, quality as hearQuality } from './hear.js';
 import { hearTopicWords } from './topic-words.js';
 import { lectureVocabulary, reviseText } from './revise.js';
@@ -20,6 +21,8 @@ import { applySelfCorrections, startsWithCorrection, endsWithCorrectionCue } fro
 // pronoun "I" and anything after "capital"/"big", which the converter handles.
 export function normalizeTranscript(text) {
   // A speaker taking something back ("x squared, sorry, x cubed"): keep the repair (corrections.js).
+  // The right words written the recognizer's way ("DDX of", "SecXDX", "x sub1"): spellings.js.
+  text = recognizerSpellings(text);
   text = applySelfCorrections(text).text;
   text = softenPunctuation(text);
   text = fixChromeText(text);
@@ -742,6 +745,8 @@ export function fixChromeText(text) {
     // "4 minus x square square root": x squared, then the root said after its content
     || (/^square$/i.test(word) && m.split(' ').length === 2 && /^ +root\b/i.test(whole.slice(off + m.length)) && /(?:\b[A-Za-z]|\d) $/.test(whole.slice(0, off)))
     || (/^(mu|epsilon|kappa)$/i.test(word) && rep && m.split(' ').length === 2 && /^ +(zero|naught|nought|not|sub (zero|0|naught)|0)\b/i.test(whole.slice(off + m.length)))
+    // "e to the minus lambda lambda to the k": the power, then the same letter raised (Poisson)
+    || (m.split(' ').length === 2 && /\bto the (?:minus|negative) $/i.test(whole.slice(0, off)) && /^ +to the\b/i.test(whole.slice(off + m.length)))
     || (/^(plus|minus)$/i.test(word) && /^ +(?:\d+ )?[A-Za-z]/.test(whole.slice(off + m.length))
       && (chemBefore(whole.slice(0, off).trimEnd()) || (/\b[A-Za-z]$/.test(whole.slice(0, off).trimEnd()) && /^ +(?:\d+ )?[A-Za-z] [A-Za-z]\b/.test(whole.slice(off + m.length))))) ? m : word));
   const w = t.split(/\s+/);
@@ -802,7 +807,19 @@ export class CaptionPipeline {
   setRehear(session) { this.rehearSession = session || null; }
   clear() { this.rehearSession?.clear(); this.readMemo = null; this.lines = []; this.open = null; this.hearHead = null; this.hearFixes = null; this.hearTried = null; this.hearCache = null; this.repairCache = null; }
 
-  convert(text, { final = true, excludeOpen = false, before = null, rules = true, learned = true, caseMemo = null } = {}) {
+  // Apple's recognizer ends every piece with a full stop or a question mark. The rules were written
+  // for text without one (Chrome's), and many look for the end of the line ("60 hertz", "x from 0
+  // to 8"): the mark is set aside while the line is read and put back after it.
+  convert(text, opts = {}) {
+    const m = /^([\s\S]*[A-Za-z\d)])\s*([.?!])\s*$/.exec(String(text || ''));
+    if (!m) return this.convertLine(text, opts);
+    const segs = this.convertLine(m[1], opts);
+    const last = segs[segs.length - 1];
+    if (last && last.type === 'text') return [...segs.slice(0, -1), { ...last, text: last.text.replace(/\s+$/, '') + m[2] }];
+    return [...segs, { type: 'text', text: m[2] }];
+  }
+
+  convertLine(text, { final = true, excludeOpen = false, before = null, rules = true, learned = true, caseMemo = null } = {}) {
     const upTo = before ? this.lines.indexOf(before) : -1;
     const past = upTo >= 0 ? this.lines.slice(0, upTo) : excludeOpen && this.open ? this.lines.slice(0, -1) : this.lines;
     // Fixes the local model already made in this lecture go back in at once
@@ -1071,13 +1088,16 @@ export class CaptionPipeline {
     if (!o) return null;
     // "sorry, x cubed" after a pause corrects the formula before it: same line.
     const corrects = (startsWithCorrection(text) || endsWithCorrectionCue(o.text)) && o.segments.some((x) => x.type === 'math');
-    const midFormula = endsMidFormula(o.text) || startsMidFormula(text) || awaitsIntegrand(o.segments, text) || splitsMathName(o.text, text) || corrects || this.pausedOnOperator(o, text);
+    const midFormula = endsMidFormula(o.text) || startsMidFormula(text) || awaitsIntegrand(o.segments, text) || splitsMathName(o.text, text) || corrects || limitsCarryOn(o.text, text) || this.pausedOnOperator(o, text);
     const gapLimit = midFormula ? this.opts.danglingJoinMs : this.opts.joinGapMs;
     const maxChars = midFormula ? this.opts.maxLineChars * 2 : this.opts.maxLineChars;
     // Apple's recognizer ends a piece with a period even mid-formula ("G prime
     // of x 0." then "times x minus x 0"): a piece that carries the formula on
     // still joins, without the period.
-    const carriesOn = /\.$/.test(o.text) && (carriesOnAfterPeriod(text) || corrects);
+    // "... with the 1st integral being from 0 to one." then "The 2nd from 2 to 4, and the 3rd from 3 to 5.":
+    // the limits of the integral on the open line, said in a new sentence, belong to it.
+    const moreLimits = limitsCarryOn(o.text, text);
+    const carriesOn = /\.$/.test(o.text) && (carriesOnAfterPeriod(text) || corrects || moreLimits);
     // Does the phrase fit on the open line? Decided ONCE per phrase, when its first words
     // arrive, and kept while it grows: before, a growing phrase started on the old line and
     // jumped to its own line when the two together passed the limit (19 jumps in 17 minutes
@@ -1189,6 +1209,15 @@ export function carriesOnAfterPeriod(text) {
   const words = t.replace(/^(to the|all over|or equal( to)?|d theta)\b/i, 'X').split(/\s+/).map((w) => w.replace(/[,.;:?!]+$/, ''));
   if (ENDS_ALONE.test(words[0])) return true;
   return words.length > 1 && MATH_NEXT.test(words[1]);
+}
+
+// The open line has an integral with a limit already said after it ("from 0 to 1"), and the next
+// piece goes on with the limits of another of its integral signs: "the 2nd from 2 to 4", "and the
+// inner one from 0 to x".
+export function limitsCarryOn(openText, nextText) {
+  const o = String(openText);
+  if (!/\bintegra/i.test(o) || !/\bfrom\b[^.]* to\b/i.test(o.slice(o.search(/\bintegra/i)))) return false;
+  return /^(?:and )?(?:then )?(?:the )?(?:1st|2nd|3rd|first|second|third|inner|outer|middle|inside|outside|last|innermost|outermost)(?: integral| one)?(?: (?:is|being|goes|going|runs))? from \S+ (?:\S+ ){0,3}?to\b/i.test(String(nextText).trim());
 }
 
 // A recognizer sometimes cuts a piece inside the name of the operation:

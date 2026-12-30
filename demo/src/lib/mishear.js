@@ -175,6 +175,8 @@ export function repairMisheard(text, convert) {
   t = t.replace(/\bd([xytursvzqpw])d([xytursvz])\b/gi, 'd$1 d$2');
   // "each of the power negative 2t" = e to the power; "m in versus b" = m inverse is b; "eight transpose a" = A transpose A;
   // "the terminative d" = the determinant of d.
+  // "each of the minus lambda" = e to the minus lambda (Apple's recognizer)
+  t = t.replace(/\beach of the (?=(?:minus|negative) (?:\d*[a-z]|\d+|lambda|alpha|beta|theta|mu|omega|sigma|gamma)\b)/gi, 'e to the ');
   t = t.replace(/\beach of the power (?=(?:of )?(?:negative |minus )?(?:\d*[a-z]|\d+)\b)/gi, 'e to the power ')
     .replace(/\b([a-z]) in versus (?=[a-z0-9]+\b)/gi, '$1 inverse is ')
     .replace(/\b(?:eight|8) transpose\b/gi, 'A transpose')
