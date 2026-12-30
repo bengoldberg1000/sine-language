@@ -1,3 +1,4 @@
+import { fixSigns } from './arithmetic.js';
 // Math or talk? Context-aware decisions around the converter.
 //
 // A teacher says a lot of math-sounding words that are not formulas
@@ -328,6 +329,9 @@ export function decideSegments(segments, { contextText = '', text = '', contextS
     }
     // 3. "get arctangent", "take the log": a function name alone is a word.
     if (LONE_FUNCTION.test(s.latex) && spoken) { out.push({ type: 'text', text: spoken }); return; }
+    // 5. "negative 3 squared is 9": arithmetic says the minus sign is inside the square.
+    const signed = fixSigns(s.latex);
+    if (signed !== s.latex) { out.push({ ...s, latex: signed, decided: 'signed power' }); return; }
     out.push(s);
   });
   return attachEvaluationBars(mergeText(out), contextSegments, contextText);
