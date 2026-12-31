@@ -312,13 +312,32 @@ function numberWords(s) {
 function cleanText(raw) {
   let s = ' ' + String(raw || '') + ' ';
   s = numberWords(s);
+  // v1.58 (iPhone run with the free recognizer, which writes every number as a word and adds its own commas)
+  // "f sub x of x zero y zero": the base point, one letter after another each with its zero, is a list of arguments
+  if (/\bof [a-z] (?:zero|naught|0) ,? ?[a-z] (?:zero|naught|0)\b/i.test(s)) s = s.replace(/\bof ([a-z]) (?:zero|naught|0) ,? ?(?!\1 )([a-z]) (?:zero|naught|0)(?: ,? ?(?!\1 |\2 )([a-z]) (?:zero|naught|0))?(?! ?\d)(?= |$)/gi, (m, a, b, c) => `of ${a} 0 , ${b} 0${c ? ` , ${c} 0` : ''}`);
+  // "n sub h minus one": a said "one" in an index is the number, as the digit already is
+  if (/\bsub [a-z] (?:minus|plus) one\b/i.test(s)) s = s.replace(/\b(sub [a-z] (?:minus|plus)) one\b(?! (?:of|more|less|other|thing|way)\b)/gi, '$1 1');
+  // "2.4 squared, which is 5.76", "36 over 2y? Well, that's 18 over y": the recognizer's comma or question mark before the
+  // words that say "equals" is not a new item
+  if (/[,?] (?:well ?,? ?)?(?:which|that['’]s|that is)\b/i.test(s)) s = s.replace(/(?<=(?:\d|\b[a-z]|squared?|cubed|\bpi|\))) ?(?:,|\? (?=well\b)) ?(well ?,? ?)?(?=(?:which (?:is|equals|gives|becomes)|that['’]s|that is)(?: just| equal to| also)* (?:\d|[b-hj-z]\b|one\b|two\b|three\b|four\b|five\b|six\b|seven\b|eight\b|nine\b|ten\b|eleven\b|twelve\b|thirteen\b|fourteen\b|fifteen\b|sixteen\b|seventeen\b|eighteen\b|nineteen\b|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|minus\b|negative\b|cos|sin|the (?:square|cube) root|e to))/gi, (m, w) => (w ? ' well ' : ' '));
+  // "1 over mu naught e cross b": a letter that goes into a cross product is not under the fraction bar
+  if (/\bover \w+(?: \w+)? [a-z] cross\b/i.test(s)) s = s.replace(/\b((?:1|one) over (?:[a-z]|\d+|mu|epsilon|rho|sigma|pi)(?: (?:naught|zero|not|0|squared))?) (?=[a-z] cross [a-z]\b)/gi, '$1 times ');
+  // "g prime of x zero times x minus x zero minus y minus y zero": a letter minus its own base point is one step away from
+  // the point, kept together after a minus when the line has such a step for another letter too
+  if (/\b([a-z]) minus \1 (?:zero|naught|0|sub (?:zero|0))\b/i.test(s)) {
+    const steps = new Set([...s.matchAll(/\b([a-z]) minus \1 (?:zero|naught|0|sub (?:zero|0))(?! ?\d)(?= |$)/gi)].map((m) => m[1].toLowerCase()));
+    if (steps.size >= 2) s = s.replace(/(?<=\bminus )([a-z]) minus \1 (zero|naught|0|sub (?:zero|0))(?! ?\d)(?! (?:squared|cubed|to the|over|times)\b)(?= |$)/gi, 'open paren $1 minus $1 $2 close paren');
+  }
+  // "x to the t will be e to the t log x": a power rewritten to the base e keeps the whole product in the exponent
+  if (/\be to the [a-z] (?:log|ln|natural log)\b/i.test(s)) { const s1 = s.replace(/\b([a-z]) to the ([a-z]) (is|equals|is equal to|will be|becomes|is just) e to the \2 (?:times )?(log|ln|natural log)(?: of)? \1\b(?! (?:squared|cubed|to the|plus|minus)\b)/gi, '$1 to the $2 $3 e to the power open paren $2 $4 $1 close paren'); if (s1 !== s) { s = s1; bareExponent = true; } }
+  if (/\be to the (?:log|ln|l n|natural log)(?: of)? [a-z] times [a-z]\b/i.test(s)) { const s1 = s.replace(/\b([a-z]) to the ([a-z]) (is|equals|is equal to|will be|becomes|is just) e to the (log|ln|l n|natural log)(?: of)? \1 times \2\b(?! (?:squared|cubed|to the)\b)/gi, '$1 to the $2 $3 e to the power open paren $4 $1 times $2 close paren'); if (s1 !== s) { s = s1; bareExponent = true; } }
   // v1.55: formulas everyone meets, where the words alone group wrongly (mobile test run, 29 Dec)
   // "1 plus 1 over n to the n": the whole sum is raised, (1 + 1/n)^n, when the bottom and the power are the same letter
   if (/\bplus (?:1|one|[a-z]) over [a-z] (?:all )?(?:raised )?to the\b/i.test(s)) s = s.replace(/(?<!\b(?:quantity|paren|parenthesis) )\b(1|one) plus (1|one|[a-z]) over ([a-z]) (?:all )?(?:raised )?to the (?:power (?:of )?)?(\3(?: t)?)(?= (?:th )?(?:power )?(?:equals|is|goes|approaches|converges|as|,|\.|$)| *$)/gi, 'open paren 1 plus $2 over $3 close paren to the $4');
   // "e to the minus lambda lambda to the k (over k factorial)": the letter said twice ends the power
   if (/\be to the (?:minus|negative) (\w+) \1 to the\b/i.test(s)) s = s.replace(/\be to the (?:minus|negative) (lambda|mu|[a-z]) \1 to the ([a-z]) over \2 factorial\b/gi, 'e to the minus $1 times $1 to the $2 all over $2 factorial').replace(/\be to the (?:minus|negative) (lambda|mu|[a-z]) \1 to the\b/gi, 'e to the minus $1 times $1 to the');
   // "1 over a arctan x over a": (1/a) arctan(x/a), when the same letter is under both
-  if (/\bover [a-z] (?:arc ?\w+|inverse \w+) (?:of )?[a-z] over\b/i.test(s)) s = s.replace(/\b(1|one) over ([a-z]) (arc ?(?:tan|tangent|sine?|secant|sec)|inverse (?:tangent|sine|secant)) (?:of )?([a-z]) over \2\b(?! (?:squared|cubed|to the|times|[a-z]\b))/gi, '1 over $2 times $3 of open paren $4 over $2 close paren');
+  if (/\bover [a-z] (?:arc ?\w+|inverse \w+) (?:of )?[a-z] over\b/i.test(s)) { const s1 = s.replace(/\b(1|one) over ([a-z]) (arc ?(?:tan|tangent|sine?|secant|sec)|inverse (?:tangent|sine|secant)) (?:of )?([a-z]) over \2\b(?! (?:squared|cubed|to the|times|[a-z]\b))/gi, '1 over $2 times $3 of open paren $4 over $2 close paren'); if (s1 !== s) { s = s1; bareFraction = true; } }
   // "lambda 1 x 1": the eigenvector with the same number as its eigenvalue
   if (/\b(?:lambda|mu|sigma) \d [xvu] \d\b/i.test(s)) s = s.replace(/\b(lambda|mu|sigma) (\d) ([xvu]) \2\b(?! ?\d)/gi, '$1 $2 $3 sub $2');
   // v1.34: "taking A to R", "elimination takes A to U", "took I to E": one thing carried to another is an arrow
@@ -389,6 +408,8 @@ function cleanText(raw) {
   return frameOperator(frameIntegral(splitBounds(s)));
 }
 let wordingOn = true; // R28 (set per call in convert)
+let bareFraction = false; // v1.58: arctan of a fraction grouped by a text rule is drawn as the board has it, without brackets
+let bareExponent = false; // v1.58: an exponent grouped by a text rule is drawn without its brackets
 
 
 // v1.23 (R26): wordings of every area that become the standard spoken form before the lexer.
@@ -671,6 +692,16 @@ function wordingText(s0) {
   if (/\bthe ratio of\b/i.test(s)) s = s.replace(/\bthe ratio of ((?:[\w.]+ ){1,6}?)to ((?:[\w.]+ ?){1,6}?)(?= *$| ,| \.| (?:is|equals|and|so|which)\b)/gi, (m, a, b) => (mathRun(a.trim()) && mathRun(b.trim()) && !/^\d+ $/.test(a) ? `${a}over ${b}` : m));
   // "the square of a", "the cube of x"
   if (/\bthe (square|cube) of\b/i.test(s)) s = s.replace(new RegExp(`\\bthe (square|cube) of (${one}|\\d+)(?= (?:plus|minus|is|equals|over|times|and)\\b| *$| ,)`, 'gi'), (m, k, x) => `${x} ${/square/i.test(k) ? 'squared' : 'cubed'}`);
+  // v1.56: "the square of negative 3 is 9": the minus sign is inside the square
+  if (/\bthe (square|cube) of (?:negative|minus)\b/i.test(s)) s = s.replace(new RegExp(`\\bthe (square|cube) of (?:negative|minus) (${one}|\\d+(?:\\.\\d+)?)(?= (?:plus|minus|is|equals|over|times|and)\\b| *$| ,| \\.)`, 'gi'), (m, k, x) => `open paren negative ${x} close paren ${/square/i.test(k) ? 'squared' : 'cubed'}`);
+  // v1.56: "x 2 minus x 1 squared plus y 2 minus y 1 squared" (the distance formula): a difference of the same letter
+  // with two different numbers is squared as a whole, when two or more such differences are said, or one under a root.
+  // A lone "x 2 minus x 1 squared" stays as said.
+  if (/\b([a-z]) ?(?:sub )?\d minus \1 ?(?:sub )?\d (?:squared|cubed)\b/i.test(s)) {
+    const DIFF2 = /(?<!\b(?:quantity|paren|parenthesis) )\b([a-z]) ?(?:sub )?(\d) minus \1 ?(?:sub )?(\d) (squared|cubed)\b/gi;
+    const hits = [...s.matchAll(DIFF2)].filter((m) => m[2] !== m[3]);
+    if (hits.length >= 2 || (hits.length === 1 && /\broot (?:of )?$/i.test(s.slice(0, hits[0].index)))) s = s.replace(DIFF2, (m, v, a, b, pw) => (a === b ? m : `open paren ${v} sub ${a} minus ${v} sub ${b} close paren ${pw}`));
+  }
   // "a squared and b squared add up to c squared"
   if (/\b(add up to|sum to)\b/i.test(s)) {
     const w = s.split(' '); const k = w.findIndex((x, q) => /^(add|sum)$/i.test(x) && /^(up|to)$/i.test(w[q + 1] || ''));
@@ -4672,6 +4703,7 @@ function convert(transcript, options = {}) {
   try {
     const opts = options || {};
     wordingOn = on(opts, 'R28');
+    bareExponent = false; bareFraction = false;
     // v1.55 (Apple Speech ends every piece with a full stop or question mark): sentence punctuation stands apart from the
     // last word before any rule reads the text ("60 hertz." lost its unit, "x from 0 to 8?" its bounds)
     if (/[A-Za-z\d)][.;!?]+(?:\s|$)/.test(String(transcript || ''))) transcript = String(transcript).replace(/([A-Za-z\d)])([.;!?]+)(?=\s|$)/g, '$1 $2');
@@ -4687,6 +4719,8 @@ function convert(transcript, options = {}) {
       const t1 = frameOperator(frameIntegral(splitBounds(n0)));
       if (t1 !== n0) transcript = t1;
     }
+    // v1.58: number words before a unit of measure ("the radius is five centimeters"), as the digit already is
+    if (wordingOn && /\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) (?:kilo|centi|milli|micro|nano)?(?:gram|meter|metre|newton|joule|watt|volt|ohm|amp|pascal|coulomb|hertz|liter|litre)/i.test(String(transcript || ''))) transcript = String(transcript).replace(/(?<=\b(?:is|are|was|of|equals|about|by|has) )(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?= (?:kilo|centi|milli|micro|nano)?(?:grams?|meters?|metres?|newtons?|joules?|watts?|volts?|ohms?|amps?|pascals?|coulombs?|hertz|liters?|litres?)\b(?!'))/gi, (m) => String(NUM_WORD[m.toLowerCase()]));
     const sci = on(opts, 'R23') ? sciMark(String(transcript || '')) : null;
     if (sci && sci.slots.length) {
       const segs = convert(sci.text, { ...opts, disable: [...(opts.disable || []), 'R23'], debug: true });
@@ -4721,6 +4755,8 @@ function convert(transcript, options = {}) {
         continue;
       }
       const alternatives = opts.noAlternatives ? [] : alternativesFor(mtoks, opts, main);
+      if (bareFraction) main.latex = main.latex.replace(/(\\(?:arc(?:tan|sin|sec)|(?:tan|sin|sec)\^\{-1\}))\((\\frac\{[a-z]\}\{[a-z]\})\)/g, '$1 $2');
+      if (bareExponent) main.latex = main.latex.replace(/e\^\{\(([^(){}]*\\(?:log|ln)[^(){}]*)\)\}/g, 'e^{$1}');
       out.push({ type: 'math', latex: main.latex, spoken, confidence: main.confidence, alternatives, flags: main.flags });
     }
     // "the point 3 comma 4", "the vertex is at 1 comma negative 4" -> (3, 4): a pair of numbers

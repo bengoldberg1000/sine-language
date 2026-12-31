@@ -200,6 +200,8 @@ export function chemRewrite(text, put, { thermoGate } = {}) {
     .replace(/\bwith an? (\d|one|two|three) (plus|minus|positive|negative) charge\b/gi, '$1 $2').replace(/\bwith an? (plus|minus|positive|negative) (\d|one|two|three) charge\b/gi, '$2 $1')
     .replace(/Δ\s*/g, ' delta ').replace(/[→⟶]/g, ' yields ').replace(/[⇌⇄↔]/g, ' equilibrium arrow ').replace(/\b(naught|nought|knot)\b/gi, 'naught')
     .replace(/\[([A-Za-z0-9+\-]+)\]/g, ' the concentration of $1 ');
+  // "p H equals minus log of H plus": the log in a pH or pOH is always of a concentration, said or not (30 Dec, iPhone run)
+  t = t.replace(/\b(p (?:o )?h +(?:equals|is equal to|is|=) +(?:minus|negative) +(?:the )?log(?: base (?:10|ten))? +(?:of )?)(?!the concentration)(h plus|h 3 o plus|hydronium|o h minus|hydroxide)(?! +concentration)(?= *$| +(?:and|so|which|where|,|\.))/gi, '$1the concentration of $2');
   const raw0 = t;
 
   const strong = /\b(concentration|aqueous|molar|molarity|ions?|hydronium|hydroxide|equilibrium|yields|produces|reacts to form|decomposes (?:into|to)|precipitate|acid|base|buffer|titration|redox|cathode|anode|oxidation|reduction|electrons?|moles?)\b/i.test(t)

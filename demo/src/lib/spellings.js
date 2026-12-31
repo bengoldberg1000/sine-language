@@ -51,6 +51,13 @@ export function recognizerSpellings(text) {
       return unglue(w, t) || w;
     });
   }
+  // "E to the At", "e to the minus Kt": a capital with t or x glued on, in a power (the free recognizer)
+  if (/\bto the (?:minus |negative )?[A-Z][tx]\b/.test(t)) t = t.replace(/\b(to the (?:minus |negative )?)([A-Z])([tx])\b/g, '$1$2 $3');
+  // "R transposer": the next letter glued to "transpose" (not "transposed", "transposes")
+  if (/\btranspose[a-ce-rt-z]\b/i.test(t)) t = t.replace(/\btranspose([a-ce-rt-z])\b/gi, 'transpose $1');
+  // "FS equals negative KX": two capitals glued in front of "equals" are two letters (F sub s, K E), not a word;
+  // not before X, Y, Z, T: "FX equals" is f of x (mishear.js)
+  if (/\b[A-Z]{2} (?:equals|is equal to)\b/.test(t)) t = t.replace(/\b(?!(?:OK|PH|US|UK|TV|AM|PM|ID|IQ|AI|IT|IF|IS|SO|WE|HE|ME|MY|NO|OR|ON|AT|AS|AN|BE|BY|DO|GO|IN|OF|TO|UP)\b)([A-Z])([A-SU-W])(?= (?:equals|is equal to)\b)/g, '$1 $2');
   // "X equals 0x equals pi": a bound glued to the variable said again
   if (/\b[a-z] equals \S+[a-z] equals\b/i.test(t)) t = t.replace(/\b([a-z]) equals ((?:negative |minus )?\d+)\1 (?=equals\b)/gi, '$1 equals $2 $1 ');
   // "to the K1 minus P to the": the power, then 1 minus p
@@ -82,8 +89,8 @@ export function recognizerSpellings(text) {
   if (/\bthe [1-9][1-9] entry\b/i.test(t)) t = t.replace(/\b(the) ([1-9])([1-9]) (?=entry\b)/gi, '$1 $2 $3 ');
   // "A one, one, a 22 minus a one, two, a 21": entries of one matrix, each index said digit by digit. Read as
   // entries only when the same letter carries two digits at least twice in the sentence.
-  if (/\b[a-z] (?:[1-9][1-9]|(?:one|two|three), (?:one|two|three))\b/i.test(t)) {
-    const ENTRY = /\b([a-z]) (?:([1-9])([1-9])|(one|two|three), (one|two|three))(?=[\s,.?!]|$),?/gi;
+  if (/\b[a-z] (?:[1-9][1-9]|(?:one|two|three),? (?:one|two|three))\b/i.test(t)) {
+    const ENTRY = /\b([a-z]) (?:([1-9])([1-9])|(one|two|three),? (one|two|three))(?=[\s,.?!]|$),?/gi;
     const letters = [...t.matchAll(ENTRY)].map((m) => m[1].toLowerCase());
     const twice = letters.find((l, i) => letters.indexOf(l) !== i);
     if (twice) t = t.replace(ENTRY, (m, l, d1, d2, w1, w2) => (l.toLowerCase() === twice ? `${l} ${d1 || NUM[w1.toLowerCase()]} ${d2 || NUM[w2.toLowerCase()]}` : m));
