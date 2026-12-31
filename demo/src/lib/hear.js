@@ -50,6 +50,9 @@ const KNOWN = new Set([...TARGETS, ...'cos sin tan sec csc cot square cube natur
 // (Both sound functions are asked the same words again on every tentative
 // result, so their answers are remembered: same answers, a fraction of the time.)
 const KEY_MEMO = new Map();
+// Words that make a sentence geometry, where "line" is the noun.
+const GEOMETRY_TALK = /\b(parallel|perpendicular|intersects?|intersecting|segments?|rays?|angles?|triangles?|congruent|bisects?|bisector|collinear|transversal|midpoint|vertex|vertices)\b/i;
+
 export function soundKey(word) {
   const asked = String(word);
   let key = KEY_MEMO.get(asked);
@@ -190,7 +193,10 @@ export function hearWithContext(text, { convert, contextText = '', maxTries = 40
     const suspects = [];
     lineWords.forEach((w, i) => {
       // "the line y equals m x plus b", "the tangent line": the noun, not ln.
-      const nounLine = (k) => /^lines?$/i.test(lineWords[k] || '') && /^(the|a|this|that|tangent|straight|secant|normal|number|horizontal|vertical|each|every|same|dotted|red|blue)$/i.test(lineWords[k - 1] || '');
+      // "line a b is parallel to line c d", "draw line a b": the line through two points, in a
+      // sentence that is plainly geometry. ("line a b equals line a plus line b" stays a suspect: ln.)
+      const nounLine = (k) => /^lines?$/i.test(lineWords[k] || '') && (/^(the|a|this|that|tangent|straight|secant|normal|number|horizontal|vertical|each|every|same|dotted|red|blue|draw|drawing|through|extend|segment)$/i.test(lineWords[k - 1] || '')
+        || /^segments?$/i.test(lineWords[k + 1] || '') || GEOMETRY_TALK.test(lineWords.join(' ')));
       if (odd(w) && !nounLine(i)) suspects.push(w);
       for (const n of [2, 3]) {
         const run = lineWords.slice(i, i + n);
