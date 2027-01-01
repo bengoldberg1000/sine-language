@@ -1,4 +1,5 @@
 import { fixSigns } from './arithmetic.js';
+import { fixGrouping } from './identities.js';
 // Math or talk? Context-aware decisions around the converter.
 //
 // A teacher says a lot of math-sounding words that are not formulas
@@ -332,6 +333,10 @@ export function decideSegments(segments, { contextText = '', text = '', contextS
     // 5. "negative 3 squared is 9": arithmetic says the minus sign is inside the square.
     const signed = fixSigns(s.latex);
     if (signed !== s.latex) { out.push({ ...s, latex: signed, decided: 'signed power' }); return; }
+    // 6. "sine of pi over 2 minus theta equals cosine theta": false as written, true with the
+    //    difference inside the sine. The math says which grouping was meant.
+    const grouped = fixGrouping(s.latex);
+    if (grouped !== s.latex) { out.push({ ...s, latex: grouped, decided: 'true grouping' }); return; }
     out.push(s);
   });
   return attachEvaluationBars(mergeText(out), contextSegments, contextText);
