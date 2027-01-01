@@ -1826,6 +1826,31 @@ function postLex(toks, opts) {
   // v1.40: no word may vanish.
   for (let k = 0; k < toks.length; k++) {
     const t = toks[k], pv = toks[k - 1], nx = toks[k + 1], src = String(t.src || '').toLowerCase();
+    // v1.59 (daily run, 30 Dec): everyday geometry and statistics sentences where an ordinary word became a symbol
+    // "the surface area of a cube is 6 s squared", "the area of a square": the solid or the shape, not a cubed / a squared
+    if (t.t === 'VAR' && src === 'a' && nx && nx.t === 'POST' && /^(cube|square)$/i.test(nx.src || '') && pv && pv.t === 'OF' && /^of$/i.test(pv.src || '')
+      && toks[k - 2] && /^(area|volume|surface|sides?|edges?|faces?|perimeter|diagonals?|corners?|vertices|vertex|length|width|height|center|centre|net|shape|inside|interior)$/i.test(toks[k - 2].src || '')) {
+      toks[k - 1] = { t: 'WORD', src: pv.src }; toks[k] = { t: 'WORD', src: t.src }; toks[k + 1] = { t: 'WORD', src: nx.src };
+      if (toks[k + 2] && toks[k + 2].t === 'REL' && toks[k + 2].v === '=' && /^(is|are)$/i.test(toks[k + 2].src || '')) toks[k + 2] = { t: 'WORD', src: toks[k + 2].src };
+      continue;
+    }
+    // "the arc length is r theta": the bare word "length" after a plain word is the word (it vanished and left "= r theta")
+    if (t.t === 'ABS' && t.weak && /^length$/i.test(src) && ((pv && /^arc$/i.test(pv.src || '')) || ((!pv || pv.t === 'WORD' || (pv.t === 'FILLER' && /^(the|its|this|that|a)$/i.test(pv.src || ''))) && (!nx || ['REL', 'WORD', 'FILLER', 'COMMA', 'PUNCT'].includes(nx.t))))) {
+      toks[k] = { t: 'WORD', src: t.src };
+      if (nx && nx.t === 'REL' && nx.v === '=' && /^(is|are)$/i.test(nx.src || '')) toks[k + 1] = { t: 'WORD', src: nx.src };
+      continue;
+    }
+    // "the standard deviation is the square root of the variance": a root of a plain word is a sentence, not an empty root
+    if (t.t === 'SQRT' && nx && (nx.t === 'WORD' || (nx.t === 'FILLER' && /^(the|a|an|this|that|its|our|your)$/i.test(nx.src || '') && toks[k + 2] && toks[k + 2].t === 'WORD' && !(toks[k + 3] && ['OF', 'LPAR'].includes(toks[k + 3].t))))
+      && /root/i.test(src) && (!pv || ['REL', 'WORD', 'FILLER', 'COMMA', 'PUNCT'].includes(pv.t))) { // not a root named after its content ("x square square root")
+      const words = t.src.split(' ').map((w) => ({ t: 'WORD', src: w }));
+      let from = k;
+      if (pv && pv.t === 'REL' && pv.v === '=' && /^(is|are|equals|is equal to)$/i.test(pv.src || '')) {
+        toks[k - 1] = { t: 'WORD', src: pv.src }; const p2 = toks[k - 2];
+        if (p2 && p2.t === 'VAR' && /^[a-z]+(?: [a-z]+)+$/i.test(p2.src || '')) toks[k - 2] = { t: 'WORD', src: p2.src };
+      }
+      toks.splice(from, 1, ...words); k += words.length - 1; continue;
+    }
     // "I guess", "I think": the pronoun, shown as a word (v1.36 dropped it)
     if (t.t === 'VAR' && src === 'i' && nx && /^(guess|think|believe|suppose|hope)$/i.test(nx.src || '')) toks[k] = { t: 'WORD', src: 'I' };
     // v1.42: "they sum to 1", "the probabilities sum to 1": the verb, not a sigma

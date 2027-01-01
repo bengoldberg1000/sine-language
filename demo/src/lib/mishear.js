@@ -58,6 +58,7 @@ const isLetter = (w) => /^[a-z]$/.test(w) && w !== 'a' && w !== 'i';
 const isTerm = (w) => isNum(w) || isLetter(w) || /^\d+[a-z]$/.test(w) || GREEK.includes(w) || /^d[xytu]$/.test(w);
 const isPower = (w) => POST.includes(w) || /^\d+(st|nd|rd|th)$/.test(w) || /^(fourth|fifth|third|second)$/.test(w);
 
+const SHAPE_PART = /^(area|volume|surface|sides?|edges?|faces?|perimeter|diagonals?|corners?|vertices|vertex|length|width|height|center|centre|net|shape|inside|interior)$/;
 // Does `said` fit at position i of the lowercase words w? `strict` (used for
 // SOUNDS LIKE and for everyday small words) asks for more evidence.
 function gate(kind, w, i, n, strict) {
@@ -66,7 +67,10 @@ function gate(kind, w, i, n, strict) {
   const after = isTerm(next) || STRONG_OPS.has(next) || isPower(next);
   switch (kind) {
     case 'fn': return isTerm(next) || isPower(next) || next === 'negative' || (next === 'of' && (isTerm(next2) || next2 === 'negative' || FN_WORDS.has(next2)));
-    case 'post': return isLetter(prev) || /^\d+[a-z]$/.test(prev) || GREEK.includes(prev) || (prev === 'a' && (OPS.has(next) || !next));
+    case 'post':
+      // "the surface area of a cube is ...": the solid, not a cubed (the grammar keeps it as words, v1.59)
+      if (prev === 'a' && w[i - 2] === 'of' && SHAPE_PART.test(w[i - 3] || '')) return false;
+      return isLetter(prev) || /^\d+[a-z]$/.test(prev) || GREEK.includes(prev) || (prev === 'a' && (OPS.has(next) || !next));
     case 'greek': return strict ? (before && prev !== 'of' && (after || !next)) || (FN_WORDS.has(prev)) || (STRONG_OPS.has(next) && (before || i === 0)) : before || (after && next !== 'is');
     case 'raised': { const x = next2 === 'the' ? w[i + n + 2] || '' : next2; return (isTerm(prev) || prev === 'a') && next === 'to' && (isTerm(x) || isPower(x) || x === 'negative'); }
     case 'root': return prev === 'square' || prev === 'cube';
