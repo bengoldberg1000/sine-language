@@ -168,6 +168,7 @@ function fits(word, spoken, latex) {
     || (i === 0 && /^(squared|cubed|over|plus|minus|times|equals|sub|prime)$/i.test(after));
 }
 
+const ANGLE_TALK = /\b(sine|cosine|tangent|secant|sin|cos|tan|angles?|radians?|degrees|polar|rotat\w*)\b/i;
 const wordsOf = (t) => String(t).trim().split(/\s+/).filter(Boolean);
 
 /**
@@ -246,6 +247,20 @@ export function hearWithContext(text, { convert, contextText = '', maxTries = 40
         // arcsine of m) need the function to have been said recently when it is a short sound.
         if (cand.dist > 0 && FUNCTIONS.has(cand.word) && !context.includes(` ${cand.word} `)
           && ((wordsOf(heard).length > 1 && soundKey(cand.word).length <= 5) || !new RegExp(`(^|\\s)${cand.word}\\s+of\\s`, 'i').test(tryText))) continue;
+        // "the weight is m g", "the tower is 50 meters tall": an article and its noun are not a
+        // Greek letter ("theta") unless that letter is already in the lecture or an angle is being
+        // talked about (sine, cosine, angle ...).
+        // The same for the noun alone after its article: "the row is 3 0 1" is a row, not rho.
+        const wordBefore = (re.exec(current) ? current.slice(0, re.exec(current).index).trim().split(/\s+/).pop() : '') || '';
+        // ("there exists a delter greater than 0" is delta: "a" in a sentence that is choosing a number.)
+        const choosing = /\b(exists?|for all|for every|for any|given|choose|chosen|pick|find)\b/i.test(current);
+        const article = /^(the|a|an)\s+[a-z]+$/i.test(heard) ? heard.split(/\s+/)[0] : (/^[a-z]+$/i.test(heard) && /^(the|a|an|this|that)$/i.test(wordBefore) ? wordBefore : '');
+        // Only where the noun phrase starts the statement ("the weight is ..."). After an operator or a
+        // function ("x plus the wait", "cosine of the data") the words are inside the formula.
+        const lead = /^(the|a|an)\s+[a-z]+$/i.test(heard) ? wordBefore : (current.slice(0, re.exec(current).index).trim().split(/\s+/).slice(-2, -1)[0] || '');
+        const insideMath = MATH_WORD.test(lead) || /^(of|plus|minus|times|over|equals|by|to|cos|sin|tan)$/i.test(lead);
+        const articleNoun = !!article && !insideMath && !(/^an?$/i.test(article) && choosing);
+        if (GREEK_WORD.test(cand.word) && articleNoun && !context.includes(` ${cand.word} `) && !ANGLE_TALK.test(`${current} ${contextText}`)) continue;
         if (q.pieces > Math.max(1, base.pieces) || q.score <= base.score) continue;
         // Said recently: more likely.
         const seen = context.includes(` ${cand.word} `) ? 0.75 : 0;

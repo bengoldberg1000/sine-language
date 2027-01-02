@@ -235,6 +235,9 @@ export function repairMisheard(text, convert) {
     // "read the second row 145" (round 53)
     if (w === 'row' && /^(first|second|third|fourth|last|next|top|bottom|each|every)$/.test(lower[i - 1] || '')) continue;
     if (w === 'row' && /^(one|two|three|four|\d)$/.test(lower[i + 1] || '') && (/^(in|of|from|to|on|times|subtract|add|and|swap|exchange|multiply)$/.test(lower[i - 1] || '') || lower.some((x) => /^(matrix|pivot|column|columns|elimination|rows|determinant)$/.test(x)))) continue;
+    // "the row is 3 0 1", "this row", "row 2 is 0 1 5": the row of a matrix or table. Nobody says "the rho".
+    if (w === 'row' && /^(the|this|that|a|which|what|same|other|another|one|whole|new)$/.test(lower[i - 1] || '')) continue;
+    if (w === 'row' && /^(one|two|three|four|\d+)$/.test(lower[i + 1] || '') && /^(is|equals|becomes|has|gives|stays|was)$/.test(lower[i + 2] || '')) continue;
     // "the area of a square is s squared", "about a square": the shape (high school lessons, round 37)
     // "we put a square around 6y": the shape drawn on the board (round 42)
     if (w === 'square' && /^(a|the|this|that)$/.test(lower[i - 1] || '') && /^(around|round|up)$/.test(lower[i + 1] || '')) continue;
